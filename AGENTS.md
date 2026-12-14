@@ -1,16 +1,16 @@
 # Agent rules for paseo-folder-fence
 
 A Paseo plugin that refuses to start Paseo work in fenced folders: explicit workspace and
-worktree creation, agent creation and opening, terminals and worktree setup commands. `plan.md` is the plan and the record: read it first,
-work on the next open task, and record results there. No other plan or TODO files.
+worktree creation, agent creation and opening, terminals and worktree setup commands. `OVERVIEW.md`
+states what it does and its limits; `TESTING.md` holds the test-daemon setup and the live
+checklist. No plan or TODO files in the repo.
 
 ## Before you start
 
 - Run `git fetch --all --prune` and report the branch, ahead/behind counts and uncommitted
   changes. Don't pull, rebase or switch branches on your own.
-- Read `plan.md`, then the Paseo plugin docs for the contribution you touch
-  (https://paseo.sh/llms.txt lists them). If the docs and `plan.md` disagree, follow the docs and
-  update the plan.
+- Read `OVERVIEW.md`, then the Paseo plugin docs for the contribution you touch
+  (https://paseo.sh/llms.txt lists them). If the docs and this repo disagree, follow the docs.
 - Ask before a choice that is hard to undo: a new runtime dependency, a change to the settings
   schema after release, a change to what the plugin refuses by default.
 
@@ -36,11 +36,11 @@ work on the next open task, and record results there. No other plan or TODO file
 - Client changes: also the DOM audit from the paseo-plugin skill on `client/`, and a UI check on a
   wide window, a compact window and a dark theme.
 - Hook changes: reinstall or `paseo plugin reload folder-fence`, confirm `paseo plugin ls` shows
-  `running`, and repeat the affected rows of the live checklist in `plan.md` (fenced and
+  `running`, and repeat the affected rows of the live checklist in `TESTING.md` (fenced and
   unfenced, one hook at a time).
 - Name every check you skipped and why. Never weaken or delete a test to get green.
-- Before a phase is called done: one review by a different model than the one that wrote it,
-  e.g. `codex exec review --base <phase base>`, at most three fix rounds.
+- Before a release: one review by a different model than the one that wrote the change.
+- Noteworthy changes go under `Unreleased` in `CHANGELOG.md` until the release.
 
 ## Git
 
@@ -54,4 +54,4 @@ work on the next open task, and record results there. No other plan or TODO file
 
 Registry submission, tags and releases are outward steps: prepare them, show them to the owner,
 and wait for a yes. `OVERVIEW.md` must not contain install commands (`paseo plugin add`,
-`npm install`, `npm i`) and must state the limits listed in `plan.md`.
+`npm install`, `npm i`) and must state every known limit.
