@@ -117,6 +117,12 @@ async function resolveRoot(input: string, home: string): Promise<Root> {
   return { ...root, id: await identify(folderAt(root.segments, root.existing)) };
 }
 
+/** The deepest existing part must be a folder: a rule on a file would match no folder. */
+async function existingFolder(root: Resolved): Promise<void> {
+  const deepest = await statFolder(folderAt(root.segments, root.existing));
+  if (!deepest.isDirectory()) throw new Error("not a folder");
+}
+
 // Three passes so that all forms of a letter meet: σ and ς, ß and ẞ (both become "ss").
 const fold = (segment: string) =>
   segment.normalize("NFC").toLowerCase().toUpperCase().toLowerCase();
@@ -237,8 +243,7 @@ export async function matchProvider(
       rulePath = rule.path;
       const root = await resolveRoot(rulePath, home);
       // A rule on a file would match no folder and silently allow everything, so it refuses.
-      const deepest = await statFolder(folderAt(root.segments, root.existing));
-      if (!deepest.isDirectory()) throw new Error("not a folder");
+      await existingFolder(root);
       rules.push({
         root,
         rulePath,
@@ -266,4 +271,45 @@ export async function matchProvider(
     `${provider} may not run in ${path}; ${hit.rulePath} allows only ${hit.providers.join(", ")}${note}`,
     { rulePath: hit.rulePath, ...(hit.note && { note: hit.note }) },
   );
+}
+
+export type RulePathDescription =
+  | { ok: true; resolved: string }
+  | { ok: false; problem: string };
+
+/** A short reason for the settings screen; resolution errors are internal text. */
+function describeProblem(error: unknown): string {
+  const code = (error as NodeJS.ErrnoException).code;
+  if (code === "ENOTDIR") return "goes through a file";
+  if (code === "ELOOP") return "is a link loop";
+  if (code === "EACCES" || code === "EPERM") return "can't be read";
+  const message = error instanceof Error ? error.message : "";
+  if (message === "not absolute") return "isn't an absolute path or ~/…";
+  if (message === "not a folder") return "isn't a folder";
+  if (message === "dangling link") return "is a dangling link";
+  if (message === "dot segment after a missing folder") {
+    return "contains . or .. after a folder that doesn't exist";
+  }
+  return "can't be read";
+}
+
+/**
+ * Resolves a path the way a rule root is resolved, as a value the settings screen can show.
+ * Never throws: an unusable path is an answer, not a failure.
+ */
+export async function describeRulePath(
+  path: string,
+  options: { home?: string } = {},
+): Promise<RulePathDescription> {
+  const home = options.home ?? defaultHome();
+  if (!isAbsolute(expandHome(path, home))) {
+    return { ok: false, problem: "isn't an absolute path or ~/…" };
+  }
+  try {
+    const root = await resolveRoot(path, home);
+    await existingFolder(root);
+    return { ok: true, resolved: root.path };
+  } catch (error) {
+    return { ok: false, problem: describeProblem(error) };
+  }
 }

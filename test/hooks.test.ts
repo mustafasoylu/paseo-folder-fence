@@ -447,19 +447,28 @@ describe("refusal log and notification", () => {
   });
 });
 
-it("registers the settings and the six hooks", async () => {
+it("registers the settings, the six hooks and both RPCs", async () => {
   const added = new Map<string, (payload: { request: unknown }) => Promise<unknown>>();
+  const handled = new Map<string, (input: unknown) => Promise<unknown>>();
   const registerSettings = vi.fn(() => ({ read: async () => state }));
   const send = vi.fn(notify);
   contribute({
     registerSettings,
     addHook: (name: string, handler: (payload: { request: unknown }) => Promise<unknown>) =>
       added.set(name, handler),
+    handle: (contract: { name: string }, handler: (input: unknown) => Promise<unknown>) =>
+      handled.set(contract.name, handler),
     notifications: { send },
   } as unknown as PluginServerContext);
 
   expect(registerSettings).toHaveBeenCalledWith(fenceSettings);
   expect([...added.keys()].sort()).toEqual([...names].sort());
+  expect([...handled.keys()].sort()).toEqual(["fence.check", "fence.resolve-paths"]);
+  const check = handled.get("fence.check")!;
+  await expect(check({ path: fenced })).resolves.toMatchObject({
+    settings: "ready",
+    verdict: { fenced: true, reason: "fenced" },
+  });
   const log = vi.spyOn(console, "log").mockImplementation(() => {});
   const terminal = added.get("terminal.create.before")!;
   await expect(terminal({ request: requests["terminal.create.before"](fenced) })).rejects.toThrow(

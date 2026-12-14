@@ -285,6 +285,7 @@ Checkpoint: Codex review, then Mustafa.
 ### Phase 3: settings screen and checks in the app
 
 1. RPC `fence.check({ path })`, returning fenced or allowed and the matching rule, used by the UI.
+   `fence.check({ path, provider? })` → `{ settings, verdict }` and `fence.resolve-paths({ paths })` → `{ results }` (`path`, `ok`, `resolved?`, `problem?`).
 2. `addSettingsScreen` (warn when a rule path can't be resolved on this host, e.g. a Windows path
    on a macOS daemon, since it makes every check refuse): list, add and remove fenced paths, `allowOnly` roots and provider rules
    with `SettingsSection`, `SettingsCard`, `SettingsInput`, `SettingsSwitch`; a "Check a path"

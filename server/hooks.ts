@@ -1,5 +1,4 @@
 import { createHash } from "node:crypto";
-import { resolve } from "node:path";
 import type {
   PluginHookRequests,
   PluginNotificationSendInput,
@@ -7,7 +6,8 @@ import type {
   PluginSettingsState,
 } from "@getpaseo/plugin/server";
 import type { FenceSettings, fenceSettings } from "../shared/settings";
-import { defaultHome, expandHome, matchFence, matchProvider } from "./match";
+import { matchFolderForms } from "./forms";
+import { defaultHome, matchFence, matchProvider } from "./match";
 
 export interface FenceHookDeps {
   readSettings: () => Promise<PluginSettingsState<typeof fenceSettings.schema>>;
@@ -64,14 +64,14 @@ export function createFenceHooks(deps: FenceHookDeps): FenceHooks {
     if (!settings) {
       refuse(paths[0] ?? "(no folder)", "invalid-settings", "Folder Fence: settings are invalid");
     }
+    const rules = settings;
     const home = deps.home ?? defaultHome();
     for (const path of paths) {
       // Paseo may keep the lexical form (`link/..` collapsed as text), so both must be allowed.
-      const lexical = resolve(expandHome(path, home));
-      for (const form of new Set([path, lexical])) {
-        const verdict = await matchFence(form, settings, { home });
-        if (verdict.fenced) refuse(path, verdict.reason, verdict.message);
-      }
+      const verdict = await matchFolderForms(path, home, (form) =>
+        matchFence(form, rules, { home }),
+      );
+      if (verdict.fenced) refuse(path, verdict.reason, verdict.message);
     }
   }
 
@@ -84,12 +84,12 @@ export function createFenceHooks(deps: FenceHookDeps): FenceHooks {
     if (!settings) {
       refuse(path, "invalid-settings", "Folder Fence: settings are invalid");
     }
+    const rules = settings;
     const home = deps.home ?? defaultHome();
-    const lexical = resolve(expandHome(path, home));
-    for (const form of new Set([path, lexical])) {
-      const verdict = await matchProvider(form, provider, settings, { home });
-      if (verdict.fenced) refuse(path, verdict.reason, verdict.message);
-    }
+    const verdict = await matchFolderForms(path, home, (form) =>
+      matchProvider(form, provider, rules, { home }),
+    );
+    if (verdict.fenced) refuse(path, verdict.reason, verdict.message);
   }
 
   const check = async (...paths: string[]) => enforce(await readSettings(), ...paths);
