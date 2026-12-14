@@ -117,8 +117,14 @@ describe("matchFence", () => {
 
   // macOS resolves `file/` to the file itself, so nothing goes through it.
   it("treats a file with a trailing slash as the file", async () => {
-    expect(await matchFence(at("open/file/"), fence(at("open/file")))).toMatchObject({
-      reason: "fenced",
+    const rule = at("open");
+    const rules = fence(rule);
+    const file = await matchFence(at("open/file"), rules);
+    const withSlash = await matchFence(at("open/file/"), rules);
+    expect(withSlash).toEqual(file);
+    expect(withSlash).toEqual({
+      ...fencedBy(rule),
+      message: `Folder Fence: ${at("open/file")} is fenced by ${rule}`,
     });
   });
 
@@ -128,6 +134,26 @@ describe("matchFence", () => {
       expect(await matchFence(at(path), settings())).toMatchObject(unresolvable);
     },
   );
+
+  it("refuses everything when a fenced rule is a regular file", async () => {
+    const rule = at("open/file");
+    expect(await matchFence(at("a"), fence(rule))).toEqual({
+      ...unresolvable,
+      rulePath: rule,
+      message: `Folder Fence: ${at("a")} is refused because the rule path ${rule} can't be resolved`,
+    });
+  });
+
+  it("refuses everything when an allowOnly rule is a regular file", async () => {
+    const rule = at("open/file");
+    for (const target of [at("open"), at("a")]) {
+      expect(await matchFence(target, settings({ allowOnly: [rule] }))).toEqual({
+        ...unresolvable,
+        rulePath: rule,
+        message: `Folder Fence: ${target} is refused because the rule path ${rule} can't be resolved`,
+      });
+    }
+  });
 
   it("refuses everything when a rule goes through a regular file", async () => {
     const rule = at("open/file/y");

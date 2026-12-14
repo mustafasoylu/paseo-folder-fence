@@ -81,6 +81,8 @@ const rulePath = z.string().refine(isAbsoluteOrHome, "must be absolute or start 
 - Any error other than "does not exist" (permission denied, symlink loop, dangling link) gives a
   refusal, never an allow.
 - Rule paths are resolved the same way when they are checked.
+- A rule path that resolves to something other than a folder (a regular file, for example) refuses
+  every check.
 - Compare whole path segments: `/code/a` fences `/code/a` and `/code/a/x`, not `/code/ab`.
 - Case (checked in task 2): `realpath.native` returns the on-disk case and Unicode form on macOS,
   so existing folders are compared exactly. It can't correct folders that don't exist yet, so the

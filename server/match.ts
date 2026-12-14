@@ -183,10 +183,15 @@ export async function matchFence(
   const fenced: { root: Root; rulePath: string; note?: string }[] = [];
   let rulePath = "";
   try {
-    for (rulePath of settings.allowOnly) allowOnly.push(await resolveRoot(rulePath, home));
+    for (rulePath of settings.allowOnly) {
+      const root = await resolveRoot(rulePath, home);
+      await existingFolder(root);
+      allowOnly.push(root);
+    }
     for (const rule of settings.fenced) {
       rulePath = rule.path;
       const root = await resolveRoot(rulePath, home);
+      await existingFolder(root);
       fenced.push({ root, rulePath, ...(rule.note && { note: rule.note }) });
     }
   } catch {
