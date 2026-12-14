@@ -1,0 +1,206 @@
+import { lstat, realpath, stat } from "node:fs";
+import { homedir } from "node:os";
+import { isAbsolute, join, parse, sep } from "node:path";
+import { promisify } from "node:util";
+import type { FenceSettings } from "../shared/settings";
+
+export type FenceVerdict =
+  | { fenced: false }
+  | {
+      fenced: true;
+      reason: "fenced" | "outside-allow-only" | "unresolvable";
+      rulePath?: string;
+      note?: string;
+      message: string;
+    };
+
+interface Resolved {
+  path: string;
+  segments: string[];
+  /** How many leading segments exist on disk, and so carry the on-disk casing. */
+  existing: number;
+}
+
+interface Root extends Resolved {
+  /** Identity of the deepest folder of the root that exists: the root itself, if it does. */
+  id: string;
+}
+
+interface Ancestor {
+  id: string;
+  /** How many of the target's segments lead to this folder. */
+  length: number;
+}
+
+const nativeRealpath = promisify(realpath.native);
+const statLink = promisify(lstat);
+const statFolder = promisify(stat);
+const separators = sep === "\\" ? /[\\/]+/ : /\/+/;
+
+// ENOTDIR is not "missing": a path through a regular file must refuse.
+const isMissing = (error: unknown) => (error as NodeJS.ErrnoException).code === "ENOENT";
+
+/** HOME first, as Paseo's own `~` expansion does. */
+export const defaultHome = () => process.env.HOME || homedir();
+
+export const expandHome = (path: string, home: string) =>
+  path === "~" || path.startsWith("~/") ? home + path.slice(1) : path;
+
+const split = (path: string) => path.split(separators).filter(Boolean);
+
+function resolved(path: string, tail: string[] = []): Resolved {
+  const root = parse(path).root;
+  const found = split(path.slice(root.length));
+  return {
+    path: join(path, ...tail),
+    segments: [root, ...found, ...tail],
+    existing: found.length + 1,
+  };
+}
+
+/** Throws when the path can't be resolved; a path that merely doesn't exist can. */
+async function resolvePath(input: string, home: string): Promise<Resolved> {
+  // No join() or normalize() before realpath: `..` has to apply after symlinks are followed.
+  const path = expandHome(input, home);
+  if (!isAbsolute(path)) throw new Error("not absolute");
+  try {
+    return resolved(await nativeRealpath(path));
+  } catch (error) {
+    if (!isMissing(error)) throw error;
+  }
+
+  const root = parse(path).root;
+  const segments = split(path.slice(root.length));
+  for (let length = segments.length - 1; length >= 0; length--) {
+    let prefix: string;
+    try {
+      prefix = await nativeRealpath(root + segments.slice(0, length).join(sep));
+    } catch (error) {
+      if (isMissing(error)) continue;
+      throw error;
+    }
+    const tail = segments.slice(length);
+    if (tail.some((segment) => segment === "." || segment === "..")) {
+      throw new Error("dot segment after a missing folder");
+    }
+    // realpath says "missing" for a dangling link too; only lstat tells them apart.
+    try {
+      await statLink(join(prefix, tail[0]));
+    } catch (error) {
+      if (isMissing(error)) return resolved(prefix, tail);
+      throw error;
+    }
+    throw new Error("dangling link");
+  }
+  throw new Error("no existing folder");
+}
+
+/** Device and inode: equal for two spellings of one folder that realpath keeps apart. */
+async function identify(path: string): Promise<string> {
+  const { dev, ino } = await statFolder(path, { bigint: true });
+  return `${dev}:${ino}`;
+}
+
+const folderAt = ([root, ...rest]: string[], length: number) =>
+  join(root, ...rest.slice(0, length - 1));
+
+async function identifyAncestors({ segments, existing }: Resolved): Promise<Ancestor[]> {
+  const ancestors: Ancestor[] = [];
+  for (let length = existing; length > 0; length--) {
+    ancestors.push({ id: await identify(folderAt(segments, length)), length });
+  }
+  return ancestors;
+}
+
+async function resolveRoot(input: string, home: string): Promise<Root> {
+  const root = await resolvePath(input, home);
+  return { ...root, id: await identify(folderAt(root.segments, root.existing)) };
+}
+
+// Three passes so that all forms of a letter meet: σ and ς, ß and ẞ (both become "ss").
+const fold = (segment: string) =>
+  segment.normalize("NFC").toLowerCase().toUpperCase().toLowerCase();
+
+const sameName = (name: string | undefined, other: string, foldCase: boolean) =>
+  name !== undefined && (name === other || (foldCase && fold(name) === fold(other)));
+
+/**
+ * Whole-segment containment, by spelling or by the identity of a folder above the target.
+ * `foldMissing` ignores casing for the part of the root that isn't on disk yet: realpath can't
+ * correct it, and the volume may treat both spellings as one folder.
+ */
+function contains(
+  root: Root,
+  target: Resolved,
+  ancestors: Ancestor[],
+  foldMissing: boolean,
+): boolean {
+  const spelled = root.segments.every((segment, index) =>
+    sameName(target.segments[index], segment, foldMissing && index >= root.existing),
+  );
+  if (spelled) return true;
+  const missing = root.segments.slice(root.existing);
+  return ancestors.some(
+    ({ id, length }) =>
+      id === root.id &&
+      missing.every((segment, index) =>
+        sameName(target.segments[length + index], segment, foldMissing),
+      ),
+  );
+}
+
+export async function matchFence(
+  target: string,
+  settings: FenceSettings,
+  options: { home?: string } = {},
+): Promise<FenceVerdict> {
+  if (!settings.enabled) return { fenced: false };
+  const home = options.home ?? defaultHome();
+  const refuse = (
+    reason: "fenced" | "outside-allow-only" | "unresolvable",
+    text: string,
+    rule: { rulePath?: string; note?: string } = {},
+  ): FenceVerdict => ({ fenced: true, reason, ...rule, message: `Folder Fence: ${text}` });
+
+  let resolvedTarget: Resolved;
+  let ancestors: Ancestor[];
+  try {
+    resolvedTarget = await resolvePath(target, home);
+    ancestors = await identifyAncestors(resolvedTarget);
+  } catch {
+    return refuse("unresolvable", `${target} can't be resolved`);
+  }
+  const { path } = resolvedTarget;
+
+  // Every rule is resolved before any is applied, so one broken rule always refuses.
+  const allowOnly: Root[] = [];
+  const fenced: { root: Root; rulePath: string; note?: string }[] = [];
+  let rulePath = "";
+  try {
+    for (rulePath of settings.allowOnly) allowOnly.push(await resolveRoot(rulePath, home));
+    for (const rule of settings.fenced) {
+      rulePath = rule.path;
+      const root = await resolveRoot(rulePath, home);
+      fenced.push({ root, rulePath, ...(rule.note && { note: rule.note }) });
+    }
+  } catch {
+    return refuse(
+      "unresolvable",
+      `${path} is refused because the rule path ${rulePath} can't be resolved`,
+      { rulePath },
+    );
+  }
+
+  const covers = (root: Root, foldMissing: boolean) =>
+    contains(root, resolvedTarget, ancestors, foldMissing);
+
+  // Folding only ever refuses more, so it applies to fenced rules and never to allowOnly.
+  if (allowOnly.length && !allowOnly.some((root) => covers(root, false))) {
+    return refuse("outside-allow-only", `${path} is outside every allowOnly folder`);
+  }
+  const hit = fenced.find(({ root }) => covers(root, true));
+  if (!hit) return { fenced: false };
+  const { root, ...rule } = hit;
+  const note = rule.note ? ` (${rule.note})` : "";
+  return refuse("fenced", `${path} is fenced by ${rule.rulePath}${note}`, rule);
+}

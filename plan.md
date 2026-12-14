@@ -1,6 +1,6 @@
 # Folder Fence: plan
 
-Status: phase 0 done (repo and plan). Next: phase 1.
+Status: phase 1 done and reviewed. Next: Mustafa's phase 1 checkpoint, then phase 2.
 Paseo used for this plan: 0.21.1 (daemon and app). Docs read on 2026-12-14:
 [hooks](https://paseo.sh/docs/plugins/hooks.md), [reference](https://paseo.sh/docs/plugins/reference.md),
 [publishing](https://paseo.sh/docs/plugins/publishing.md). Plan reviewed by Codex on 2026-12-14
@@ -82,11 +82,17 @@ const rulePath = z.string().refine(isAbsoluteOrHome, "must be absolute or start 
   refusal, never an allow.
 - Rule paths are resolved the same way when they are checked.
 - Compare whole path segments: `/code/a` fences `/code/a` and `/code/a/x`, not `/code/ab`.
-- Case: compare the resolved paths exactly. Phase 1 task 2 checks whether `realpath.native`
-  returns the on-disk case on macOS; if it doesn't, the matcher probes each rule root's volume for
-  case sensitivity instead of guessing from the OS. On a case-insensitive volume a differently
-  cased path must match a `fenced` rule; on a case-sensitive one it must not match an `allowOnly`
-  root by accident.
+- Case (checked in task 2): `realpath.native` returns the on-disk case and Unicode form on macOS,
+  so existing folders are compared exactly. It can't correct folders that don't exist yet, so the
+  missing part of a `fenced` rule is compared ignoring case and Unicode form (refuses more, never
+  less); `allowOnly` always compares exactly. Cost: on a case-sensitive volume a fenced folder that
+  doesn't exist yet also refuses other spellings of its name.
+- Same folder, other path (found in task 2): `realpath` keeps macOS firmlink paths such as
+  `/System/Volumes/Data/…`, so string comparison alone lets a fenced folder be reached through
+  them. Containment is therefore also checked by identity: a target is under a rule root when any
+  existing ancestor has the root's device and inode. For a rule root that doesn't exist yet, the
+  deepest existing folder of the root is identified instead, and the target must have that folder
+  as an ancestor followed by the root's missing names.
 - Order: if `allowOnly` is non-empty and the path is under none of its roots, it is fenced. Then a
   path under any `fenced` root is fenced. The first matching rule is reported.
 
@@ -131,6 +137,9 @@ const rulePath = z.string().refine(isAbsoluteOrHome, "must be absolute or start 
 - Restoring a missing archived worktree recreates it at its recorded path without either
   `worktree.create` hook, so a worktree made before its folder was fenced can come back. Its
   agents, terminals and setup are still refused.
+- `blockHistoryOpens` covers only history opens that start the provider. The app shows an
+  archived or stopped agent from Paseo's stored timeline without opening it, so old chats of a
+  fenced folder stay readable in the app.
 - Rules apply to new operations. Saving a rule doesn't stop running turns, open terminals or
   surviving terminals that Paseo adopts after a restart. An open agent is checked again only when
   Paseo reopens it (for example after a plugin reload, before its next prompt once it is idle).
@@ -139,6 +148,8 @@ const rulePath = z.string().refine(isAbsoluteOrHome, "must be absolute or start 
   rewrite a workspace source or worktree destination. The agent, terminal and command hooks check
   the final folder, so work there is still refused.
 - Covers only what Paseo starts. Agents started outside Paseo are out of scope.
+- A settings file whose `values` is `null` reads as the defaults (an empty fence), because Paseo
+  turns it into an empty object before the plugin sees it. Any other broken settings refuse.
 
 ### Data and network
 
@@ -146,9 +157,68 @@ No network calls, no commands, nothing installed. The plugin reads its settings 
 system metadata of checked paths. Refusal notifications contain the refused path and the rule
 note; Paseo delivers them to the clients connected to that host (desktop, web, phone push).
 
+## Way of working (agreed 2026-12-14)
+
+- One branch per phase, `feature/fence-phase-<n>`, from a fresh `origin/main`; each task is one
+  commit on it. Merging into `main` needs Mustafa's yes.
+- The orchestrating agent owns every task: it writes the brief, checks the result, commits and
+  pushes. Implementation is delegated through Paseo agents in this repo:
+  - easy tasks (bounded code with a clear spec): OpenCode with a DeepSeek model;
+  - harder tasks (path resolution edge cases, hook wiring, the settings screen): a Claude agent
+    on Mustafa's Claude subscription, model chosen per task.
+- Each brief holds the task text, its "done when", the files it may touch, and the rules: tests
+  first and shown failing, no commits, no new dependencies, no real paths, runtime boundaries
+  from `AGENTS.md`. The orchestrator then runs `npm run typecheck` and `npm test` itself and
+  confirms the tests fail without the implementation. At most two fix rounds per task with the
+  implementing agent; after that the orchestrator finishes the task and says so.
+- Environment-heavy tasks (scaffold, daemon setup, live checklist, publishing) stay with the
+  orchestrator.
+- Phase end: a Codex review on the Sol model (`codex exec -m gpt-6.2-sol -s read-only review
+  "Review git diff origin/main...HEAD only. Goal: … Done when: …"`), because Codex quota is
+  scarce; at most two fix rounds, then a Paseo notification to Mustafa and a pause until he
+  answers.
+
+## Test daemon
+
+Live checks never use the daemon that runs Mustafa's own agents: a broken hook or the
+fail-closed row (invalid settings) would block every agent and terminal on it. They run on a
+separate daemon with its own home under `$TMPDIR` and its own port, started and stopped for each
+check session. The plugin is installed on the everyday daemon only after it is published, and
+only with an empty fence.
+
+```bash
+FFD="$TMPDIR/ff-daemon"            # throwaway home; outside a sandbox, $TMPDIR is /var/folders/…
+mkdir -p "$FFD"
+printf '%s' '{"version":1,"pluginsEnabled":true,"daemon":{"listen":"127.0.0.1:6868"}}' > "$FFD/config.json"
+paseo daemon start --home "$FFD"
+paseo --host 127.0.0.1:6868 plugin install "$PWD"   # every plugin command goes through --host
+paseo --host 127.0.0.1:6868 plugin ls               # folder-fence must be running
+paseo daemon stop --home "$FFD"                     # at the end of the session
+```
+
+### Seeding the settings
+
+Host settings live in `<daemon home>/plugin-settings/<plugin id>/<settings id>.json` as
+`{"version":<schema version>,"values":{…}}` (Paseo source, `bootstrap.ts` and
+`plugins/settings/index.ts`; confirmed on 0.21.1 with a probe plugin). The server handle can only
+`read()` and `subscribe()`; saving needs a client. Until the settings screen exists, seed the
+fence by writing the file and reloading the plugin:
+
+```bash
+mkdir -p "$FFD/plugin-settings/folder-fence"
+printf '%s' '{"version":1,"values":{"fenced":[{"path":"/path/to/fenced-repo"}]}}' \
+  > "$FFD/plugin-settings/folder-fence/fence.json"
+chmod 600 "$FFD/plugin-settings/folder-fence/fence.json"
+paseo --host 127.0.0.1:6868 plugin reload folder-fence
+```
+
+A missing file reads as `ready` with schema defaults and revision `"missing"`. A file with an
+unknown key under a `.strict()` schema reads as `invalid` with the Zod message (checked with the
+probe), which is what the fail-closed policy relies on.
+
 ## Live checklist
 
-Run on a test daemon with throwaway folders under `$TMPDIR`: a scratch git repo `fenced-repo` with
+Run on the test daemon with throwaway folders under `$TMPDIR`: a scratch git repo `fenced-repo` with
 one commit, its fence rule, and an unfenced scratch repo `open-repo`. Never real projects.
 Before the settings screen exists, seed the settings document on the daemon (phase 1 task 1 finds
 where Paseo stores it and records that here; confirm with `read()` in the plugin log). Each row is
@@ -197,10 +267,10 @@ Repo `mustafasoylu/paseo-folder-fence`, `AGENTS.md`, this plan, Paseo project on
    `@getpaseo/plugin` and `@getpaseo/protocol` types first. Unit-test each handler with fake
    requests: fenced, unfenced, invalid settings, `read()` rejecting, `enabled: false`, failing
    notification send. Done when: those tests pass.
-4. Live checklist rows 1–11 on the MacBook daemon. Done when: each result is recorded under
+4. Live checklist rows 1–11 on the test daemon. Done when: each result is recorded under
    "Results".
 
-Checkpoint: Codex review of the phase (`codex exec review --base <phase base>`), then Mustafa.
+Checkpoint: Codex review of the phase on Sol (see "Way of working"), then Mustafa.
 
 ### Phase 2: provider rules
 
@@ -214,7 +284,8 @@ Checkpoint: Codex review, then Mustafa.
 ### Phase 3: settings screen and checks in the app
 
 1. RPC `fence.check({ path })`, returning fenced or allowed and the matching rule, used by the UI.
-2. `addSettingsScreen`: list, add and remove fenced paths, `allowOnly` roots and provider rules
+2. `addSettingsScreen` (warn when a rule path can't be resolved on this host, e.g. a Windows path
+   on a macOS daemon, since it makes every check refuse): list, add and remove fenced paths, `allowOnly` roots and provider rules
    with `SettingsSection`, `SettingsCard`, `SettingsInput`, `SettingsSwitch`; a "Check a path"
    row that calls the RPC. React Native only; run the DOM audit from the paseo-plugin skill.
 3. Command Center item "Folder Fence: check this workspace".
@@ -223,25 +294,136 @@ Checkpoint: Codex review, then Mustafa.
 
 Checkpoint: Codex review, screenshots to Mustafa.
 
-### Phase 4: publish (needs Mustafa's yes for each outward step)
+### Phase 4: listing material
 
-1. `OVERVIEW.md` (what it does, how, setup, the limits above, data) without install commands;
-   README with install and development commands; `name`, `description`, `icon`, one English
-   screenshot with sample paths in `paseo-plugin.json`; MIT licence.
-2. Tag `v0.1.0`, install it on a test daemon with
-   `paseo plugin install github:mustafasoylu/paseo-folder-fence --ref v0.1.0`, and run the whole
+What the registry needs (publishing guide and the registry's `REVIEW.md`, read 2026-12-14):
+
+- `paseo-plugin.json`: `name` ("Folder Fence"), a one-sentence `description`, `icon` (optional,
+  package-relative PNG; SVG not accepted) and `media` (PNG, JPG, WebP or GIF; the first image is
+  the card thumbnail). Paths are relative to the manifest, inside the plugin folder (`assets/`).
+- The settings screen from phase 3 is a visual interface, so at least one English screenshot of
+  it is required, taken with Paseo set to Settings → Language → English, with sample paths only.
+- `OVERVIEW.md` beside the manifest, in order: what it does, how it works, setup (settings,
+  supported OS and Paseo versions), capabilities, settings, data access and the limits above.
+  Plain factual sentence case; no marketing, badges, changelog, contributing or licence sections.
+  The validator rejects `paseo plugin add`, `npm install` and `npm i` anywhere in it.
+- Reviewers inspect the artifact without running it and record capabilities (file-system reads,
+  notifications); the overview should state those plainly so the scorecard matches.
+- Optional, not planned: `zh-CN` translations (`translations` in the manifest, `OVERVIEW.zh-CN.md`)
+  and `funding` links.
+
+Tasks:
+
+1. Research the open details: icon size and style used by listed plugins (check a few records
+   in getpaseo/plugins), the categories offered by the submission form, and how listings show
+   a hook-only plugin's capabilities. Record the answers in this section.
+2. Icon: a simple PNG at the size found in task 1, stored in `assets/`. Mustafa picks it.
+3. Screenshots of the settings screen (wide, light and dark) with sample paths under `/tmp` or
+   `~/example`, in `assets/`. Mustafa picks the card thumbnail.
+4. `OVERVIEW.md`, README (install and development commands), manifest fields, and a draft of
+   the submission text (title, source, categories, image URLs). Done when: the overview has no
+   install commands, states every limit, and Mustafa approves the wording.
+
+Checkpoint: Mustafa reviews icon, screenshots, overview and submission draft.
+
+### Phase 5: publish (needs Mustafa's yes for each outward step)
+
+1. Tag `v0.1.0`, install it on a test daemon with
+   `paseo plugin add git:mustafasoylu/paseo-folder-fence --ref v0.1.0` (the Git form in the publishing guide), and run the whole
    live checklist again.
-3. Submit through the registry form (github.com/getpaseo/plugins, "submit plugin"), categories
+2. Submit through the registry form (github.com/getpaseo/plugins, "submit plugin"), categories
    `daemon-management` and `workspaces`, Git source at the tag.
 
-## Open questions for Mustafa
+## Decisions (Mustafa, 2026-12-14)
 
-1. History opens: allowed by default (read old chats of a fenced folder), refused with
-   `blockHistoryOpens`. Keep that default?
-2. Teardown commands in a fenced folder: allowed by default so archiving can clean up. Refusing
-   them keeps the worktree directory on archive. Keep that default?
-3. Publish through Git only (plan; no runtime dependencies) or also npm?
+1. History opens are allowed by default and refused with `blockHistoryOpens`.
+2. Teardown commands in a fenced folder are allowed by default so archiving can clean up.
+3. Publish through Git only; no npm package.
+4. `blockHistoryOpens` stays as it is. Its limit (old chats stay readable in the app, live row 6)
+   is accepted and stated in the README and `OVERVIEW.md`.
 
 ## Results
 
-(Filled in as phases finish: commands run, outcomes, review rounds.)
+### Phase 1 task 1 (2026-12-14)
+
+- Scaffolded with `paseo plugin init` (Paseo 0.21.1) in a temp folder and copied in; plugin ID
+  `folder-fence`, `requirements.paseo` `>=0.21.1` as written. Client and server entries are
+  empty placeholders; the scaffold's greeting example was dropped.
+- vitest `^4.1.12` added (vitest 5 needs `@types/node` 22+, the scaffold pins 20). npm 10.9
+  crashes on this tree (`Cannot read properties of null (reading 'edgesOut')`), so the lockfile
+  was written with `npx npm@11 install`; `npm ci` with npm 10 installs from it. Tests live in
+  `test/`, outside the published `files`.
+- `npm run typecheck` and `npm test` pass (manifest test). Installed from the folder on the test
+  daemon: `running`. Settings location and seeding recorded above.
+
+### Phase 1 task 2 (2026-12-14)
+
+- Implemented by a Sonnet 5.5 agent, tests first (confirmed: without `shared/settings.ts` and
+  `server/match.ts` the suites fail on the missing modules). One fix round: the agent found the
+  `/System/Volumes/Data` firmlink bypass; containment now also matches by device and inode.
+- 53 tests pass outside the sandbox. The case-sensitive disk-image tests need `hdiutil`, which
+  the Bash sandbox refuses (`Device not configured`), so `npm test` must run unsandboxed there.
+- Not tested: a `stat` error after a successful `realpath` (no reliable way to cause one).
+
+### Phase 1 task 3 (2026-12-14)
+
+- Same agent, tests first (without `server/hooks.ts` the hook suite fails on the missing module).
+  101 tests pass outside the sandbox.
+- From the installed types: workspace sources are `directory` (`path`) and `worktree` (`cwd?`);
+  `agent.open.before` purposes are `interactive` and `history`; `command.run.before` has
+  `purpose: "setup" | "teardown"`. No mismatch with this plan.
+- Choices: an unknown workspace source kind is checked by its `path`/`cwd` strings, else refused;
+  settings are read once per hook call. Paseo wraps the error, so users see
+  `Plugin folder-fence <hook> failed: Folder Fence: …`.
+
+### Phase 1 task 4: live checklist (2026-12-14, test daemon on 127.0.0.1:6868, Paseo 0.21.1)
+
+Driven with the CLI (`paseo --host 127.0.0.1:6868 …` with the caller's `PASEO_*` variables
+unset, otherwise `run` targets the caller's workspace). Agents used OpenCode Go DeepSeek V4.1
+Flash with a one-word prompt. Scratch repos must not be on `main` or an unprefixed branch: the
+git guard blocks those commits, so they use `feature/scratch`.
+
+| # | Fenced | Unfenced | Notes |
+|---|---|---|---|
+| 1 | refused by `workspace.create.before`, rule shown | workspace and agent created | `run --new-workspace local` |
+| 2 | refused by `workspace.create.before` (source `cwd`) | worktree created | the CLI always sends the source `cwd`, so the `repoRoot` check in `worktree.create.before` is covered by unit tests only |
+| 3 | refused by `worktree.create.before` (`path` under the fenced worktree root) | worktree created | source repo unfenced |
+| 4 | refused by `agent.create.before` | agent created | `run --workspace <made before the rule>` |
+| 5 | refused by `agent.open.before` | reloaded | `paseo agent reload <made before the rule>` |
+| 6 | not refused, also with `blockHistoryOpens` | archived chat shown | the app shows an archived agent from Paseo's stored timeline without an `agent.open` (also after a daemon restart); see the limit on history opens |
+| 7 | refused by `terminal.create.before` | terminal created | `terminal create --workspace <made before the rule>` |
+| 8 | not reachable | setup ran at creation | 0.21.1 has no "Run setup" action (menus, Command Center, explorer); setup only runs at worktree creation, after `worktree.create.before` checked the same path. Covered by unit tests |
+| 9 | archive allowed, worktree removed | – | fenced worktree workspace archived from the app; teardown not refused |
+| 10 | rows 1, 3, 4, 5, 7 refused with `settings are invalid` on open folders | – | unknown key `fence` |
+| 11 | rows 1, 3, 4, 5, 7 allowed on fenced folders | – | `enabled: false` |
+
+Repeated refusals of one path logged `notification deduplicated`, as expected.
+
+Rows 6, 8 and 9 were driven in headless Chromium (`playwright-core` in a temp folder, using the
+cached Playwright Chromium) against the test daemon's own web app: `features.webUi` in its
+`config.json` with `distDir` pointing at `Paseo.app/Contents/Resources/app-dist`. The everyday
+app and daemon were not touched.
+
+Seen in the app: opening a workspace whose agent sits in a fenced folder makes the app retry
+resuming that agent (after about 1, 2 and 4 seconds); each try is refused by `agent.open.before`,
+but the tab keeps showing the old chat without an error. The user learns of it from the first
+notification or when sending a message.
+
+### Phase 1 review (2026-12-14)
+
+- First review (Codex, default model) found six issues. Five were fixed in round 1 (90af6c2):
+  - a path that goes through a link and back with `..` is now checked both as written and as
+    resolved;
+  - a worktree workspace with only a project ID now reads the settings and refuses when they're
+    invalid;
+  - case folding works for σ/ς;
+  - a path through a regular file is refused;
+  - a bare `~` means the home folder.
+  The sixth (`values: null` reads as defaults) can't be fixed in the plugin and is now a limit.
+- Second review (Codex on Sol) found three. All were fixed in round 2 (1dc063c):
+  - a missing fenced root is now also matched by the identity of its deepest existing folder,
+    which closes the firmlink limit;
+  - case folding now covers ß/ẞ;
+  - home is taken from `HOME` first, as Paseo does.
+- 116/116 tests pass outside the sandbox; typecheck passes. That used up both fix rounds, so no
+  third review ran (Codex quota is scarce).

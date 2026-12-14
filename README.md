@@ -11,6 +11,11 @@ limits and the phases.
 It is not a sandbox: an agent started in an allowed folder can still reach a fenced folder
 through its own tools. Pair it with a sandbox plugin when you need that.
 
+`blockHistoryOpens` refuses only history opens that start the agent's provider. The Paseo app
+shows an archived or stopped agent's chat from Paseo's stored timeline without opening the
+agent, so old chats of a fenced folder stay readable there. The full list of limits is in
+[plan.md](plan.md#limits-go-into-overviewmd-as-they-are).
+
 ## License
 
 MIT
