@@ -1,6 +1,6 @@
 # Folder Fence: plan
 
-Status: phase 1 tasks 1–2 done. Next: phase 1, task 3.
+Status: phase 1 tasks 1–3 done. Next: phase 1, task 4 (live checklist).
 Paseo used for this plan: 0.21.1 (daemon and app). Docs read on 2026-12-14:
 [hooks](https://paseo.sh/docs/plugins/hooks.md), [reference](https://paseo.sh/docs/plugins/reference.md),
 [publishing](https://paseo.sh/docs/plugins/publishing.md). Plan reviewed by Codex on 2026-12-14
@@ -357,3 +357,14 @@ Checkpoint: Mustafa reviews icon, screenshots, overview and submission draft.
 - 53 tests pass outside the sandbox. The case-sensitive disk-image tests need `hdiutil`, which
   the Bash sandbox refuses (`Device not configured`), so `npm test` must run unsandboxed there.
 - Not tested: a `stat` error after a successful `realpath` (no reliable way to cause one).
+
+### Phase 1 task 3 (2026-12-14)
+
+- Same agent, tests first (without `server/hooks.ts` the hook suite fails on the missing module).
+  101 tests pass outside the sandbox.
+- From the installed types: workspace sources are `directory` (`path`) and `worktree` (`cwd?`);
+  `agent.open.before` purposes are `interactive` and `history`; `command.run.before` has
+  `purpose: "setup" | "teardown"`. No mismatch with this plan.
+- Choices: an unknown workspace source kind is checked by its `path`/`cwd` strings, else refused;
+  settings are read once per hook call. Paseo wraps the error, so users see
+  `Plugin folder-fence <hook> failed: Folder Fence: …`.
