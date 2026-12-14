@@ -1,6 +1,6 @@
 import { createHash } from "node:crypto";
 import { mkdir, mkdtemp, realpath, rm, symlink } from "node:fs/promises";
-import { tmpdir } from "node:os";
+import { homedir, tmpdir } from "node:os";
 import { join } from "node:path";
 import type {
   PluginHookRequests,
@@ -12,7 +12,14 @@ import type {
 import { afterAll, beforeAll, beforeEach, describe, expect, it, vi } from "vitest";
 import contribute from "../index.server";
 import { createFenceHooks, type FenceHookDeps } from "../server/hooks";
+import { matchFence } from "../server/match";
 import { fenceSettings } from "../shared/settings";
+
+// Lets a test make homedir() differ from HOME, as it can on Windows.
+vi.mock("node:os", async (importOriginal) => {
+  const os = await importOriginal<typeof import("node:os")>();
+  return { ...os, homedir: vi.fn(os.homedir) };
+});
 
 type State = PluginSettingsState<typeof fenceSettings.schema>;
 type HookName = keyof PluginHookRequests;
@@ -161,6 +168,30 @@ describe.each(names)("%s", (name) => {
     state = ready({ enabled: false, fenced: [{ path: fenced }] });
     await expect(run(name, fenced)).resolves.toBeUndefined();
   });
+});
+
+it("expands ~ with HOME before homedir(), as Paseo does", async () => {
+  const original = process.env.HOME;
+  process.env.HOME = root;
+  vi.mocked(homedir).mockReturnValue(open);
+  try {
+    const noHome = createFenceHooks({ ...deps(), home: undefined });
+    await expect(run("terminal.create.before", "~/fenced/x", noHome)).rejects.toThrow(
+      "is fenced by",
+    );
+    const rules = fenceSettings.schema.parse({ fenced: [{ path: "~/fenced" }] });
+    expect(await matchFence(join(fenced, "x"), rules)).toMatchObject({ reason: "fenced" });
+
+    process.env.HOME = "";
+    vi.mocked(homedir).mockReturnValue(root);
+    await expect(run("terminal.create.before", "~/fenced/x", noHome)).rejects.toThrow(
+      "is fenced by",
+    );
+  } finally {
+    vi.mocked(homedir).mockReset();
+    if (original === undefined) delete process.env.HOME;
+    else process.env.HOME = original;
+  }
 });
 
 it("reads the settings on every call", async () => {

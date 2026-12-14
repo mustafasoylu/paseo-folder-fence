@@ -90,8 +90,9 @@ const rulePath = z.string().refine(isAbsoluteOrHome, "must be absolute or start 
 - Same folder, other path (found in task 2): `realpath` keeps macOS firmlink paths such as
   `/System/Volumes/Data/…`, so string comparison alone lets a fenced folder be reached through
   them. Containment is therefore also checked by identity: a target is under a rule root when any
-  existing ancestor has the root's device and inode. Rule roots that don't exist yet are compared
-  by path only.
+  existing ancestor has the root's device and inode. For a rule root that doesn't exist yet, the
+  deepest existing folder of the root is identified instead, and the target must have that folder
+  as an ancestor followed by the root's missing names.
 - Order: if `allowOnly` is non-empty and the path is under none of its roots, it is fenced. Then a
   path under any `fenced` root is fenced. The first matching rule is reported.
 
@@ -147,9 +148,6 @@ const rulePath = z.string().refine(isAbsoluteOrHome, "must be absolute or start 
   rewrite a workspace source or worktree destination. The agent, terminal and command hooks check
   the final folder, so work there is still refused.
 - Covers only what Paseo starts. Agents started outside Paseo are out of scope.
-- A fenced folder that doesn't exist yet is matched by its spelling only. On macOS a new folder
-  created inside it through another path to the same disk (`/System/Volumes/Data/…`) is not
-  refused; once it exists, every later check refuses it.
 
 ### Data and network
 
@@ -173,8 +171,10 @@ note; Paseo delivers them to the clients connected to that host (desktop, web, p
   implementing agent; after that the orchestrator finishes the task and says so.
 - Environment-heavy tasks (scaffold, daemon setup, live checklist, publishing) stay with the
   orchestrator.
-- Phase end: `codex exec review --base origin/main`, at most three fix rounds, then a Paseo
-  notification to Mustafa and a pause until he answers.
+- Phase end: a Codex review on the Sol model (`codex exec -m gpt-6.2-sol -s read-only review
+  "Review git diff origin/main...HEAD only. Goal: … Done when: …"`), because Codex quota is
+  scarce; at most two fix rounds, then a Paseo notification to Mustafa and a pause until he
+  answers.
 
 ## Test daemon
 
@@ -268,7 +268,7 @@ Repo `mustafasoylu/paseo-folder-fence`, `AGENTS.md`, this plan, Paseo project on
 4. Live checklist rows 1–11 on the test daemon. Done when: each result is recorded under
    "Results".
 
-Checkpoint: Codex review of the phase (`codex exec review --base <phase base>`), then Mustafa.
+Checkpoint: Codex review of the phase on Sol (see "Way of working"), then Mustafa.
 
 ### Phase 2: provider rules
 

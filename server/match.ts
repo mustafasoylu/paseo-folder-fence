@@ -22,7 +22,14 @@ interface Resolved {
 }
 
 interface Root extends Resolved {
-  id?: string;
+  /** Identity of the deepest folder of the root that exists: the root itself, if it does. */
+  id: string;
+}
+
+interface Ancestor {
+  id: string;
+  /** How many of the target's segments lead to this folder. */
+  length: number;
 }
 
 const nativeRealpath = promisify(realpath.native);
@@ -32,6 +39,9 @@ const separators = sep === "\\" ? /[\\/]+/ : /\/+/;
 
 // ENOTDIR is not "missing": a path through a regular file must refuse.
 const isMissing = (error: unknown) => (error as NodeJS.ErrnoException).code === "ENOENT";
+
+/** HOME first, as Paseo's own `~` expansion does. */
+export const defaultHome = () => process.env.HOME || homedir();
 
 export const expandHome = (path: string, home: string) =>
   path === "~" || path.startsWith("~/") ? home + path.slice(1) : path;
@@ -91,36 +101,52 @@ async function identify(path: string): Promise<string> {
   return `${dev}:${ino}`;
 }
 
-async function identifyAncestors({ segments, existing }: Resolved): Promise<Set<string>> {
-  const [root, ...rest] = segments;
-  const ids = new Set<string>();
-  for (let length = existing - 1; length >= 0; length--) {
-    ids.add(await identify(join(root, ...rest.slice(0, length))));
+const folderAt = ([root, ...rest]: string[], length: number) =>
+  join(root, ...rest.slice(0, length - 1));
+
+async function identifyAncestors({ segments, existing }: Resolved): Promise<Ancestor[]> {
+  const ancestors: Ancestor[] = [];
+  for (let length = existing; length > 0; length--) {
+    ancestors.push({ id: await identify(folderAt(segments, length)), length });
   }
-  return ids;
+  return ancestors;
 }
 
 async function resolveRoot(input: string, home: string): Promise<Root> {
   const root = await resolvePath(input, home);
-  // A root that doesn't exist yet has no inode to compare, only its spelling.
-  if (root.existing < root.segments.length) return root;
-  return { ...root, id: await identify(root.path) };
+  return { ...root, id: await identify(folderAt(root.segments, root.existing)) };
 }
 
-// Upper then lower case, so that letters with several lowercase forms (σ, ς) match.
-const fold = (segment: string) => segment.normalize("NFC").toUpperCase().toLowerCase();
+// Three passes so that all forms of a letter meet: σ and ς, ß and ẞ (both become "ss").
+const fold = (segment: string) =>
+  segment.normalize("NFC").toLowerCase().toUpperCase().toLowerCase();
+
+const sameName = (name: string | undefined, other: string, foldCase: boolean) =>
+  name !== undefined && (name === other || (foldCase && fold(name) === fold(other)));
 
 /**
- * Whole-segment containment. `foldMissing` ignores casing for the part of the root that isn't on
- * disk yet: realpath can't correct it, and the volume may treat both spellings as one folder.
+ * Whole-segment containment, by spelling or by the identity of a folder above the target.
+ * `foldMissing` ignores casing for the part of the root that isn't on disk yet: realpath can't
+ * correct it, and the volume may treat both spellings as one folder.
  */
-function contains(root: Resolved, target: Resolved, foldMissing: boolean): boolean {
-  return root.segments.every((segment, index) => {
-    const other = target.segments[index];
-    if (other === undefined) return false;
-    if (other === segment) return true;
-    return foldMissing && index >= root.existing && fold(other) === fold(segment);
-  });
+function contains(
+  root: Root,
+  target: Resolved,
+  ancestors: Ancestor[],
+  foldMissing: boolean,
+): boolean {
+  const spelled = root.segments.every((segment, index) =>
+    sameName(target.segments[index], segment, foldMissing && index >= root.existing),
+  );
+  if (spelled) return true;
+  const missing = root.segments.slice(root.existing);
+  return ancestors.some(
+    ({ id, length }) =>
+      id === root.id &&
+      missing.every((segment, index) =>
+        sameName(target.segments[length + index], segment, foldMissing),
+      ),
+  );
 }
 
 export async function matchFence(
@@ -129,7 +155,7 @@ export async function matchFence(
   options: { home?: string } = {},
 ): Promise<FenceVerdict> {
   if (!settings.enabled) return { fenced: false };
-  const home = options.home ?? homedir();
+  const home = options.home ?? defaultHome();
   const refuse = (
     reason: "fenced" | "outside-allow-only" | "unresolvable",
     text: string,
@@ -137,7 +163,7 @@ export async function matchFence(
   ): FenceVerdict => ({ fenced: true, reason, ...rule, message: `Folder Fence: ${text}` });
 
   let resolvedTarget: Resolved;
-  let ancestors: Set<string>;
+  let ancestors: Ancestor[];
   try {
     resolvedTarget = await resolvePath(target, home);
     ancestors = await identifyAncestors(resolvedTarget);
@@ -166,8 +192,7 @@ export async function matchFence(
   }
 
   const covers = (root: Root, foldMissing: boolean) =>
-    contains(root, resolvedTarget, foldMissing) ||
-    (root.id !== undefined && ancestors.has(root.id));
+    contains(root, resolvedTarget, ancestors, foldMissing);
 
   // Folding only ever refuses more, so it applies to fenced rules and never to allowOnly.
   if (allowOnly.length && !allowOnly.some((root) => covers(root, false))) {

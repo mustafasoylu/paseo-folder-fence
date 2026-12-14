@@ -1,5 +1,4 @@
 import { createHash } from "node:crypto";
-import { homedir } from "node:os";
 import { resolve } from "node:path";
 import type {
   PluginHookRequests,
@@ -8,7 +7,7 @@ import type {
   PluginSettingsState,
 } from "@getpaseo/plugin/server";
 import type { FenceSettings, fenceSettings } from "../shared/settings";
-import { expandHome, matchFence } from "./match";
+import { defaultHome, expandHome, matchFence } from "./match";
 
 export interface FenceHookDeps {
   readSettings: () => Promise<PluginSettingsState<typeof fenceSettings.schema>>;
@@ -65,7 +64,7 @@ export function createFenceHooks(deps: FenceHookDeps): FenceHooks {
     if (!settings) {
       refuse(paths[0] ?? "(no folder)", "invalid-settings", "Folder Fence: settings are invalid");
     }
-    const home = deps.home ?? homedir();
+    const home = deps.home ?? defaultHome();
     for (const path of paths) {
       // Paseo may keep the lexical form (`link/..` collapsed as text), so both must be allowed.
       const lexical = resolve(expandHome(path, home));

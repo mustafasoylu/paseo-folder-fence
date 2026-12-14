@@ -232,6 +232,27 @@ describe("matchFence", () => {
       );
     });
 
+    it("fences a missing root written with the prefix against the plain target", async () => {
+      const rule = aliased("a/missing");
+      expect(await matchFence(at("a/missing/x"), fence(rule))).toMatchObject(fencedBy(rule));
+      expect(await matchFence(at("a/MISSING"), fence(rule))).toMatchObject(fencedBy(rule));
+      expect(await matchFence(at("a/missingx"), fence(rule))).toEqual(allowed);
+      expect(await matchFence(at("ab/missing"), fence(rule))).toEqual(allowed);
+    });
+
+    it("fences a missing root written plainly against the prefixed target", async () => {
+      expect(await matchFence(aliased("a/new/deeper/x"), fence(at("a/new/deeper")))).toMatchObject(
+        fencedBy(at("a/new/deeper")),
+      );
+      expect(await matchFence(aliased("a/new"), fence(at("a/new/deeper")))).toEqual(allowed);
+    });
+
+    it("matches a missing allowOnly root by exact names only", async () => {
+      const rules = settings({ allowOnly: [at("a/missing")] });
+      expect(await matchFence(aliased("a/missing/x"), rules)).toEqual(allowed);
+      expect(await matchFence(aliased("a/MISSING/x"), rules)).toMatchObject(outside);
+    });
+
     it("keeps what is outside the folder apart", async () => {
       expect(await matchFence(aliased("ab"), fence(at("a")))).toEqual(allowed);
       expect(await matchFence(aliased("ab"), settings({ allowOnly: [at("a")] }))).toMatchObject(
@@ -250,6 +271,15 @@ describe("matchFence", () => {
 
   it("folds every form of a letter in a rule root that doesn't exist yet", async () => {
     expect(await matchFence(at("\u03c2/topic"), fence(at("\u03a3")))).toMatchObject({
+      reason: "fenced",
+    });
+  });
+
+  it.each([
+    ["\u1e9e", "\u00df"],
+    ["\u00df", "\u1e9e"],
+  ])("matches sharp s in a missing rule root: %s and %s", async (rule, target) => {
+    expect(await matchFence(at(`${target}/topic`), fence(at(rule)))).toMatchObject({
       reason: "fenced",
     });
   });
