@@ -236,6 +236,9 @@ export async function matchProvider(
     for (const rule of settings.providerRules) {
       rulePath = rule.path;
       const root = await resolveRoot(rulePath, home);
+      // A rule on a file would match no folder and silently allow everything, so it refuses.
+      const deepest = await statFolder(folderAt(root.segments, root.existing));
+      if (!deepest.isDirectory()) throw new Error("not a folder");
       rules.push({
         root,
         rulePath,

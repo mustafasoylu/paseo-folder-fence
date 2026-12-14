@@ -311,6 +311,16 @@ describe("matchProvider", () => {
     message: `Folder Fence: ${provider} may not run in ${target}; ${rulePath} allows only ${providers.join(", ")}`,
   });
 
+  it("refuses every provider when a rule points to a regular file", async () => {
+    const rules = providerRules([{ path: at("open/file"), providers: ["claude"] }]);
+    for (const target of [at("open"), at("a")]) {
+      expect(await matchProvider(target, "claude", rules)).toMatchObject({
+        ...unresolvable,
+        rulePath: at("open/file"),
+      });
+    }
+  });
+
   it("allows a listed provider", async () => {
     const rules = providerRules([{ path: at("fenced"), providers: ["codex", "claude"] }]);
     expect(await matchProvider(at("fenced/child"), "codex", rules)).toEqual(allowed);
