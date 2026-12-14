@@ -13,6 +13,17 @@ const schema = z
       .default([]),
     allowOnly: z.array(rulePath).default([]), // when non-empty, everything outside is fenced
     blockHistoryOpens: z.boolean().default(false),
+    providerRules: z
+      .array(
+        z
+          .object({
+            path: rulePath,
+            providers: z.array(z.string().min(1)).min(1),
+            note: z.string().max(200).optional(),
+          })
+          .strict(),
+      )
+      .default([]),
   })
   .strict(); // a typo must make the document invalid, not parse as an empty fence
 

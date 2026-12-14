@@ -58,9 +58,9 @@ const rulePath = z.string().refine(isAbsoluteOrHome, "must be absolute or start 
       .default([]),
     allowOnly: z.array(rulePath).default([]), // when non-empty, everything outside is fenced
     blockHistoryOpens: z.boolean().default(false),
+    providerRules: z.array(z.object({ path: rulePath, providers: z.array(z.string().min(1)).min(1), note: z.string().max(200).optional() }).strict()).default([]),
   }).strict(),                                // unknown keys make the document invalid
 }
-// Phase 2 adds: providerRules: [{ path, providers: string[], note? }]
 ```
 
 - `.strict()` everywhere, so a typo such as `{"fence": [...]}` makes the document `invalid`
@@ -107,6 +107,7 @@ const rulePath = z.string().refine(isAbsoluteOrHome, "must be absolute or start 
 | `terminal.create.before` | `cwd` | throw: no terminal |
 | `command.run.before` | `cwd`, for `setup`. `teardown` is allowed by default so archiving can still clean up a worktree (open question 2) | throw: command refused |
 
+- `providerRules`: under a rule folder, only the listed agent providers may run. Every rule that covers the folder applies, so the provider must be listed in all of them; checked in `agent.create.before` (`config.provider`) and `agent.open.before` (`provider`, under the same history rule), for the requested and the lexical form of the folder, after the fence check. Provider IDs compare exactly (case-sensitive). Error text: `Folder Fence: <provider> may not run in <path>; <rule path> allows only <p1>, <p2> (<note>)`.
 - Error text: `Folder Fence: <path> is fenced by <rule path>` plus the note, if any.
 - `agent.open.before` also catches agents that existed before a rule was added, but only when they
   are opened again (see limits).

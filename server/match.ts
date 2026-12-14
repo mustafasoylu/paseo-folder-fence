@@ -8,7 +8,7 @@ export type FenceVerdict =
   | { fenced: false }
   | {
       fenced: true;
-      reason: "fenced" | "outside-allow-only" | "unresolvable";
+      reason: "fenced" | "outside-allow-only" | "provider" | "unresolvable";
       rulePath?: string;
       note?: string;
       message: string;
@@ -203,4 +203,64 @@ export async function matchFence(
   const { root, ...rule } = hit;
   const note = rule.note ? ` (${rule.note})` : "";
   return refuse("fenced", `${path} is fenced by ${rule.rulePath}${note}`, rule);
+}
+
+export async function matchProvider(
+  target: string,
+  provider: string,
+  settings: FenceSettings,
+  options: { home?: string } = {},
+): Promise<FenceVerdict> {
+  if (!settings.enabled || settings.providerRules.length === 0) return { fenced: false };
+  const home = options.home ?? defaultHome();
+  const refuse = (
+    reason: "provider" | "unresolvable",
+    text: string,
+    rule: { rulePath?: string; note?: string } = {},
+  ): FenceVerdict => ({ fenced: true, reason, ...rule, message: `Folder Fence: ${text}` });
+
+  let resolvedTarget: Resolved;
+  let ancestors: Ancestor[];
+  try {
+    resolvedTarget = await resolvePath(target, home);
+    ancestors = await identifyAncestors(resolvedTarget);
+  } catch {
+    return refuse("unresolvable", `${target} can't be resolved`);
+  }
+  const { path } = resolvedTarget;
+
+  // Every rule is resolved before any is applied, so one broken rule always refuses.
+  const rules: { root: Root; rulePath: string; providers: string[]; note?: string }[] = [];
+  let rulePath = "";
+  try {
+    for (const rule of settings.providerRules) {
+      rulePath = rule.path;
+      const root = await resolveRoot(rulePath, home);
+      rules.push({
+        root,
+        rulePath,
+        providers: rule.providers,
+        ...(rule.note && { note: rule.note }),
+      });
+    }
+  } catch {
+    return refuse(
+      "unresolvable",
+      `${path} is refused because the rule path ${rulePath} can't be resolved`,
+      { rulePath },
+    );
+  }
+
+  // Every covering rule applies, so the provider has to be listed in all of them.
+  const hit = rules.find(
+    ({ root, providers }) =>
+      contains(root, resolvedTarget, ancestors, true) && !providers.includes(provider),
+  );
+  if (!hit) return { fenced: false };
+  const note = hit.note ? ` (${hit.note})` : "";
+  return refuse(
+    "provider",
+    `${provider} may not run in ${path}; ${hit.rulePath} allows only ${hit.providers.join(", ")}${note}`,
+    { rulePath: hit.rulePath, ...(hit.note && { note: hit.note }) },
+  );
 }

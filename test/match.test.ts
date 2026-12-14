@@ -4,7 +4,7 @@ import { chmod, mkdir, mkdtemp, realpath, rm, symlink, writeFile } from "node:fs
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { afterAll, beforeAll, describe, expect, it } from "vitest";
-import { matchFence } from "../server/match";
+import { matchFence, matchProvider } from "../server/match";
 import { fenceSettings } from "../shared/settings";
 
 const settings = (input: object = {}) => fenceSettings.schema.parse(input);
@@ -293,6 +293,112 @@ describe("matchFence", () => {
     expect(await matchFence(at("LATER"), settings({ allowOnly: [at("later")] }))).toMatchObject(
       outside,
     );
+  });
+});
+
+describe("matchProvider", () => {
+  const providerRules = (rules: { path: string; providers: string[]; note?: string }[]) =>
+    settings({ providerRules: rules });
+  const providerRefused = (
+    target: string,
+    provider: string,
+    rulePath: string,
+    providers: string[],
+  ) => ({
+    fenced: true,
+    reason: "provider",
+    rulePath,
+    message: `Folder Fence: ${provider} may not run in ${target}; ${rulePath} allows only ${providers.join(", ")}`,
+  });
+
+  it("allows a listed provider", async () => {
+    const rules = providerRules([{ path: at("fenced"), providers: ["codex", "claude"] }]);
+    expect(await matchProvider(at("fenced/child"), "codex", rules)).toEqual(allowed);
+    expect(await matchProvider(at("fenced/child"), "claude", rules)).toEqual(allowed);
+  });
+
+  it("refuses an unlisted provider with the rule text and its note", async () => {
+    const rules = providerRules([
+      { path: at("fenced"), providers: ["codex", "claude"], note: "client code" },
+    ]);
+    expect(await matchProvider(at("fenced/child"), "gpt", rules)).toEqual({
+      fenced: true,
+      reason: "provider",
+      rulePath: at("fenced"),
+      note: "client code",
+      message: `Folder Fence: gpt may not run in ${at("fenced/child")}; ${at("fenced")} allows only codex, claude (client code)`,
+    });
+  });
+
+  it("compares provider IDs exactly", async () => {
+    const rules = providerRules([{ path: at("fenced"), providers: ["Codex"] }]);
+    expect(await matchProvider(at("fenced"), "codex", rules)).toMatchObject({
+      reason: "provider",
+    });
+    expect(await matchProvider(at("fenced"), "Codex", rules)).toEqual(allowed);
+  });
+
+  it("intersects nested rules", async () => {
+    const rules = providerRules([
+      { path: at("fenced"), providers: ["a", "b"] },
+      { path: at("fenced/child"), providers: ["b"] },
+    ]);
+    expect(await matchProvider(at("fenced/child"), "a", rules)).toEqual(
+      providerRefused(at("fenced/child"), "a", at("fenced/child"), ["b"]),
+    );
+    expect(await matchProvider(at("fenced/child"), "b", rules)).toEqual(allowed);
+    expect(await matchProvider(at("fenced/x"), "a", rules)).toEqual(allowed);
+  });
+
+  it("allows a target outside every rule", async () => {
+    const rules = providerRules([{ path: at("fenced"), providers: ["codex"] }]);
+    expect(await matchProvider(at("open"), "gpt", rules)).toEqual(allowed);
+    expect(await matchProvider(at("ab"), "gpt", rules)).toEqual(allowed);
+  });
+
+  it("refuses a symlinked target that lands in a rule folder", async () => {
+    const rules = providerRules([{ path: at("fenced"), providers: ["codex"] }]);
+    expect(await matchProvider(at("to-fenced"), "gpt", rules)).toMatchObject({
+      reason: "provider",
+      rulePath: at("fenced"),
+      message: `Folder Fence: gpt may not run in ${at("fenced")}; ${at("fenced")} allows only codex`,
+    });
+    expect(await matchProvider(at("open/to-child"), "gpt", rules)).toMatchObject({
+      reason: "provider",
+    });
+  });
+
+  it("refuses when a rule path can't be resolved", async () => {
+    const rule = at("loop-a");
+    const rules = providerRules([
+      { path: at("fenced"), providers: ["codex"] },
+      { path: rule, providers: ["codex"] },
+    ]);
+    expect(await matchProvider(at("open"), "codex", rules)).toEqual({
+      fenced: true,
+      reason: "unresolvable",
+      rulePath: rule,
+      message: `Folder Fence: ${at("open")} is refused because the rule path ${rule} can't be resolved`,
+    });
+  });
+
+  it("refuses a target it can't resolve", async () => {
+    const rules = providerRules([{ path: at("fenced"), providers: ["codex"] }]);
+    expect(await matchProvider(at("loop-a"), "codex", rules)).toEqual({
+      fenced: true,
+      reason: "unresolvable",
+      message: `Folder Fence: ${at("loop-a")} can't be resolved`,
+    });
+  });
+
+  it("allows everything with no provider rules or when disabled", async () => {
+    expect(await matchProvider(at("fenced"), "gpt", settings())).toEqual(allowed);
+    const rules = settings({
+      enabled: false,
+      providerRules: [{ path: at("fenced"), providers: ["codex"] }],
+    });
+    expect(await matchProvider(at("fenced"), "gpt", rules)).toEqual(allowed);
+    expect(await matchProvider("relative", "gpt", rules)).toEqual(allowed);
   });
 });
 

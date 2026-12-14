@@ -14,7 +14,23 @@ describe("fence settings", () => {
       fenced: [],
       allowOnly: [],
       blockHistoryOpens: false,
+      providerRules: [],
     });
+  });
+
+  it("accepts a provider rule", () => {
+    const rule = { path: "/a", providers: ["codex", "claude"], note: "n" };
+    expect(parse({ providerRules: [rule] }).success).toBe(true);
+    expect(fenceSettings.schema.parse({ providerRules: [rule] }).providerRules).toEqual([rule]);
+  });
+
+  it("rejects an empty providers list, an empty provider, a relative path or an unknown key", () => {
+    expect(parse({ providerRules: [{ path: "/a", providers: [] }] }).success).toBe(false);
+    expect(parse({ providerRules: [{ path: "/a", providers: [""] }] }).success).toBe(false);
+    expect(parse({ providerRules: [{ path: "a", providers: ["codex"] }] }).success).toBe(false);
+    expect(
+      parse({ providerRules: [{ path: "/a", providers: ["codex"], typo: true }] }).success,
+    ).toBe(false);
   });
 
   it("rejects unknown keys at the top level and in a fenced entry", () => {
