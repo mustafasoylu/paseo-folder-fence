@@ -1,6 +1,6 @@
 # Folder Fence: plan
 
-Status: phase 1 tasks 1–4 done. Next: phase 1 review (Codex), then Mustafa's checkpoint.
+Status: phase 1 done and reviewed. Next: Mustafa's phase 1 checkpoint, then phase 2.
 Paseo used for this plan: 0.21.1 (daemon and app). Docs read on 2026-12-14:
 [hooks](https://paseo.sh/docs/plugins/hooks.md), [reference](https://paseo.sh/docs/plugins/reference.md),
 [publishing](https://paseo.sh/docs/plugins/publishing.md). Plan reviewed by Codex on 2026-12-14
@@ -148,6 +148,8 @@ const rulePath = z.string().refine(isAbsoluteOrHome, "must be absolute or start 
   rewrite a workspace source or worktree destination. The agent, terminal and command hooks check
   the final folder, so work there is still refused.
 - Covers only what Paseo starts. Agents started outside Paseo are out of scope.
+- A settings file whose `values` is `null` reads as the defaults (an empty fence), because Paseo
+  turns it into an empty object before the plugin sees it. Any other broken settings refuse.
 
 ### Data and network
 
@@ -406,3 +408,22 @@ Seen in the app: opening a workspace whose agent sits in a fenced folder makes t
 resuming that agent (after about 1, 2 and 4 seconds); each try is refused by `agent.open.before`,
 but the tab keeps showing the old chat without an error. The user learns of it from the first
 notification or when sending a message.
+
+### Phase 1 review (2026-12-14)
+
+- First review (Codex, default model) found six issues. Five were fixed in round 1 (90af6c2):
+  - a path that goes through a link and back with `..` is now checked both as written and as
+    resolved;
+  - a worktree workspace with only a project ID now reads the settings and refuses when they're
+    invalid;
+  - case folding works for σ/ς;
+  - a path through a regular file is refused;
+  - a bare `~` means the home folder.
+  The sixth (`values: null` reads as defaults) can't be fixed in the plugin and is now a limit.
+- Second review (Codex on Sol) found three. All were fixed in round 2 (1dc063c):
+  - a missing fenced root is now also matched by the identity of its deepest existing folder,
+    which closes the firmlink limit;
+  - case folding now covers ß/ẞ;
+  - home is taken from `HOME` first, as Paseo does.
+- 116/116 tests pass outside the sandbox; typecheck passes. That used up both fix rounds, so no
+  third review ran (Codex quota is scarce).
