@@ -293,6 +293,8 @@ Checkpoint: Codex review, then Mustafa.
    with `SettingsSection`, `SettingsCard`, `SettingsInput`, `SettingsSwitch`; a "Check a path"
    row that calls the RPC. React Native only; run the DOM audit from the paseo-plugin skill.
 3. Command Center item "Folder Fence: check this workspace".
+   Opens the settings screen with the workspace folder pre-filled and checked, since the client
+   has no toast API outside components.
    Done when: `ui-audit` passes on a wide window, a compact window and a dark theme, and a rule
    saved in the screen refuses a *new* covered operation (live row 4 or 7) without a plugin reload.
 

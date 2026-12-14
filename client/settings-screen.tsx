@@ -13,10 +13,11 @@ import {
   SettingsSwitch,
 } from "@getpaseo/plugin/client/ui";
 import { keepPreviousData, useMutation, useQuery } from "@tanstack/react-query";
-import { Fragment, type ReactNode, useState } from "react";
+import { Fragment, type ReactNode, useEffect, useState } from "react";
 import { Text, View } from "react-native";
 import { fenceCheck, fenceResolvePaths } from "../shared/rpc";
 import { type FenceSettings, fenceSettings } from "../shared/settings";
+import { takePendingCheck } from "./pending-check";
 import {
   addRule,
   batches,
@@ -440,10 +441,23 @@ function CheckPath({
   const check = useRpc(fenceCheck);
   const [draft, setDraft] = useState({ path: "", provider: "" });
   const [errors, setErrors] = useState<FieldErrors>({});
+  const [version, setVersion] = useState(0);
   const mutation = useMutation({
     mutationFn: ({ input }: { input: { path: string; provider?: string }; revision?: string }) =>
       check(input),
   });
+
+  // A folder handed over by the Command Center is checked as soon as this section appears.
+  useEffect(() => {
+    const pending = takePendingCheck();
+    if (!pending) return;
+    setDraft({ path: pending, provider: "" });
+    setVersion((current) => current + 1);
+    const parsed = parseCheckForm({ path: pending, provider: "" });
+    setErrors(parsed.ok ? {} : parsed.errors);
+    if (parsed.ok) mutation.mutate({ input: parsed.value, revision });
+    // The store hands the path out once, so this runs only on mount.
+  }, []);
 
   const submit = () => {
     const parsed = parseCheckForm(draft);
@@ -469,7 +483,7 @@ function CheckPath({
           ]}
           draft={draft}
           errors={errors}
-          version={0}
+          version={version}
           compact={compact}
           disabled={false}
           onChange={(key, text) => {
