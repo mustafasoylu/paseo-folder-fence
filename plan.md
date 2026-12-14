@@ -1,6 +1,6 @@
 # Folder Fence: plan
 
-Status: phase 1 task 1 done. Next: phase 1, task 2.
+Status: phase 1 tasks 1–2 done. Next: phase 1, task 3.
 Paseo used for this plan: 0.21.1 (daemon and app). Docs read on 2026-12-14:
 [hooks](https://paseo.sh/docs/plugins/hooks.md), [reference](https://paseo.sh/docs/plugins/reference.md),
 [publishing](https://paseo.sh/docs/plugins/publishing.md). Plan reviewed by Codex on 2026-12-14
@@ -144,6 +144,9 @@ const rulePath = z.string().refine(isAbsoluteOrHome, "must be absolute or start 
   rewrite a workspace source or worktree destination. The agent, terminal and command hooks check
   the final folder, so work there is still refused.
 - Covers only what Paseo starts. Agents started outside Paseo are out of scope.
+- A fenced folder that doesn't exist yet is matched by its spelling only. On macOS a new folder
+  created inside it through another path to the same disk (`/System/Volumes/Data/…`) is not
+  refused; once it exists, every later check refuses it.
 
 ### Data and network
 
@@ -345,3 +348,12 @@ Checkpoint: Mustafa reviews icon, screenshots, overview and submission draft.
   `test/`, outside the published `files`.
 - `npm run typecheck` and `npm test` pass (manifest test). Installed from the folder on the test
   daemon: `running`. Settings location and seeding recorded above.
+
+### Phase 1 task 2 (2026-12-14)
+
+- Implemented by a Sonnet 5.5 agent, tests first (confirmed: without `shared/settings.ts` and
+  `server/match.ts` the suites fail on the missing modules). One fix round: the agent found the
+  `/System/Volumes/Data` firmlink bypass; containment now also matches by device and inode.
+- 53 tests pass outside the sandbox. The case-sensitive disk-image tests need `hdiutil`, which
+  the Bash sandbox refuses (`Device not configured`), so `npm test` must run unsandboxed there.
+- Not tested: a `stat` error after a successful `realpath` (no reliable way to cause one).
