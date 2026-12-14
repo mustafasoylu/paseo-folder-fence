@@ -1,0 +1,247 @@
+# Folder Fence: plan
+
+Status: phase 0 done (repo and plan). Next: phase 1.
+Paseo used for this plan: 0.21.1 (daemon and app). Docs read on 2026-12-14:
+[hooks](https://paseo.sh/docs/plugins/hooks.md), [reference](https://paseo.sh/docs/plugins/reference.md),
+[publishing](https://paseo.sh/docs/plugins/publishing.md). Plan reviewed by Codex on 2026-12-14
+(eight findings, all folded in below).
+
+## Goal
+
+A Paseo plugin that stops Paseo from starting work in folders you fence off. Paseo then refuses
+to explicitly create a workspace or worktree there, and to create or open an agent, start a
+terminal, or run a worktree setup command whose folder falls under a fenced path. The refusal
+names the rule. Later phases add rules that allow only some providers under a folder, and a
+settings screen.
+
+**Done when (whole plugin):** the plugin is installed from its published source on a test daemon
+and reaches `running`. Every row of the live checklist below passes (refused when fenced, allowed
+when not). Unit tests cover the path matching and each hook handler. The listing has been
+submitted to the registry with an `OVERVIEW.md` that states the limits.
+
+## Why
+
+- Paseo has no built-in folder policy. Any client, CLI call, MCP tool or agent can start an agent
+  or a terminal in any folder that the daemon user can read.
+- Real need: one machine holds several clients' code, or code that must never be handled by
+  some agent providers. A rule that holds for every entry point is safer than remembering it.
+- Hooks that Paseo waits on can refuse an operation by throwing, so the refusal is enforced by
+  the daemon and is not just a warning shown in the app.
+
+## Existing plugins (registry checked 2026-12-14, getpaseo/plugins at 5088b8c, 492 plugins)
+
+None of them decides *where* Paseo may start work. The closest ones:
+
+| Plugin | What it does | Difference |
+|---|---|---|
+| `bendavid/workspace-sandbox` | Runs a workspace's agents and terminals in a container, microVM or Bubblewrap sandbox (Linux) | Limits what an agent sees *inside* a workspace; doesn't refuse a workspace |
+| `spacedock-dev/safehouse` | Wraps new agents in macOS `sandbox-exec` through Agent Safehouse | Same: limits file access per agent, needs an outside tool |
+| `assistedly-inc/scoped-inventory` | One read-only inventory tool for admin-picked workspaces | Unrelated purpose; only shares the "policy file" idea |
+| `tomgrin10/session-guard` | Pauses agents at quota limits | Different meaning of "guard" |
+| `domencai/remote-hand` | Remote file tools limited to project roots | Scopes its own tools only |
+
+Folder Fence works alongside the sandbox plugins. The sandbox limits what an agent can reach;
+the fence decides whether the agent starts at all.
+
+## Design
+
+### Settings (host scope, `defineSettings`)
+
+```ts
+// shared/settings.ts (sketch)
+const rulePath = z.string().refine(isAbsoluteOrHome, "must be absolute or start with ~/");
+{
+  id: "fence", scope: "host", version: 1,
+  schema: z.object({
+    enabled: z.boolean().default(true),
+    fenced: z.array(z.object({ path: rulePath, note: z.string().max(200).optional() }).strict())
+      .default([]),
+    allowOnly: z.array(rulePath).default([]), // when non-empty, everything outside is fenced
+    blockHistoryOpens: z.boolean().default(false),
+  }).strict(),                                // unknown keys make the document invalid
+}
+// Phase 2 adds: providerRules: [{ path, providers: string[], note? }]
+```
+
+- `.strict()` everywhere, so a typo such as `{"fence": [...]}` makes the document `invalid`
+  instead of parsing as an empty fence.
+- Parsing `{}` gives an empty, enabled fence that allows everything, so installing the plugin
+  changes nothing until rules are added. A missing or deleted settings document also gets these
+  defaults from Paseo, so deleting it clears the fence (a listed limit, like disabling the plugin).
+
+### Path matching (`server/match.ts`, unit-tested)
+
+- Expand a leading `~/` to the daemon user's home. Rule paths must be absolute after that.
+- Resolve with the file system, never by string: run `fs.realpath.native` on the whole path so
+  `..` is applied after symlinks are followed (`/base/link/..` where `link` → `/fenced/child`
+  resolves to `/fenced`, as the OS would).
+- For a path that doesn't exist yet (a new worktree destination), find the longest existing
+  prefix, resolve it, and append the missing components. The missing tail must not contain `..`
+  or `.`; if it does, refuse.
+- Any error other than "does not exist" (permission denied, symlink loop, dangling link) gives a
+  refusal, never an allow.
+- Rule paths are resolved the same way when they are checked.
+- Compare whole path segments: `/code/a` fences `/code/a` and `/code/a/x`, not `/code/ab`.
+- Case: compare the resolved paths exactly. Phase 1 task 2 checks whether `realpath.native`
+  returns the on-disk case on macOS; if it doesn't, the matcher probes each rule root's volume for
+  case sensitivity instead of guessing from the OS. On a case-insensitive volume a differently
+  cased path must match a `fenced` rule; on a case-sensitive one it must not match an `allowOnly`
+  root by accident.
+- Order: if `allowOnly` is non-empty and the path is under none of its roots, it is fenced. Then a
+  path under any `fenced` root is fenced. The first matching rule is reported.
+
+### Hook coverage
+
+| Hook | Path checked | On a fenced path |
+|---|---|---|
+| `workspace.create.before` | the source folder: `source.path` for a directory, `source.cwd` for a worktree. A worktree request with only a `projectId` has no folder here; it is checked in `worktree.create.before` | throw: no workspace |
+| `worktree.create.before` | `repoRoot`, `sourceCheckout` and the destination `path` | throw: no `git worktree add` |
+| `agent.create.before` | `config.cwd` | throw: no agent |
+| `agent.open.before` | `cwd`, for `purpose: "interactive"`; also `history` when `blockHistoryOpens` is on or the settings are invalid | throw: agent doesn't start or resume |
+| `terminal.create.before` | `cwd` | throw: no terminal |
+| `command.run.before` | `cwd`, for `setup`. `teardown` is allowed by default so archiving can still clean up a worktree (open question 2) | throw: command refused |
+
+- Error text: `Folder Fence: <path> is fenced by <rule path>` plus the note, if any.
+- `agent.open.before` also catches agents that existed before a rule was added, but only when they
+  are opened again (see limits).
+- Each refusal is logged. A notification is sent best-effort (`server.notifications.send`, key =
+  short hash of the path, well under the 128-character cap). Paseo de-duplicates sends for 60
+  seconds and rate-limits them, so not every refusal notifies. A failed or rejected send is
+  caught and logged; it never replaces the refusal error.
+
+### Failure policy
+
+- Settings `invalid`, or `read()` rejects: fail closed. Every covered operation is refused with
+  `Folder Fence: settings are invalid`, history opens included. `enabled: false` turns the fence
+  off on purpose.
+- Docs recommend marking the plugin as required (`paseo plugin require folder-fence`), so the
+  daemon won't start or keep running without it.
+- Each hook stays far below Paseo's 30-second limit: only `realpath` and `stat` calls, no network.
+
+### Limits (go into OVERVIEW.md as they are)
+
+- Not a sandbox. An agent started in an allowed folder can still read or write a fenced folder
+  through its own tools (shell, file tools). Pair it with a sandbox plugin or the harness's own
+  deny rules for that.
+- Any process running as the daemon user can edit or delete the settings, or disable the plugin.
+  The fence protects against mistakes and stray automation, not against a hostile local process.
+- Directory lookup (opening a folder in the app, `client.workspaces.open`) can create a workspace
+  without `workspace.create.before`. The fence can't stop that workspace record, but its agents,
+  terminals and setup commands are still refused.
+- Restoring a missing archived worktree recreates it at its recorded path without either
+  `worktree.create` hook, so a worktree made before its folder was fenced can come back. Its
+  agents, terminals and setup are still refused.
+- Rules apply to new operations. Saving a rule doesn't stop running turns, open terminals or
+  surviving terminals that Paseo adopts after a restart. An open agent is checked again only when
+  Paseo reopens it (for example after a plugin reload, before its next prompt once it is idle).
+- Paseo's private internal helper agents don't pass the agent hooks.
+- Hooks of other plugins run in plugin-ID order. A plugin that runs after Folder Fence can still
+  rewrite a workspace source or worktree destination. The agent, terminal and command hooks check
+  the final folder, so work there is still refused.
+- Covers only what Paseo starts. Agents started outside Paseo are out of scope.
+
+### Data and network
+
+No network calls, no commands, nothing installed. The plugin reads its settings and the file
+system metadata of checked paths. Refusal notifications contain the refused path and the rule
+note; Paseo delivers them to the clients connected to that host (desktop, web, phone push).
+
+## Live checklist
+
+Run on a test daemon with throwaway folders under `$TMPDIR`: a scratch git repo `fenced-repo` with
+one commit, its fence rule, and an unfenced scratch repo `open-repo`. Never real projects.
+Before the settings screen exists, seed the settings document on the daemon (phase 1 task 1 finds
+where Paseo stores it and records that here; confirm with `read()` in the plugin log). Each row is
+checked fenced (refused, rule text shown) and unfenced (works), one hook at a time, so a refusal by
+one hook can't hide a broken one.
+
+| # | Operation | Hook under test | How to set it up |
+|---|---|---|---|
+| 1 | Create a workspace for a folder | `workspace.create.before` | CLI or app, explicit create |
+| 2 | Create a worktree from the repo | `worktree.create.before` (`repoRoot`) | fence added before the create |
+| 3 | Create a worktree whose destination is inside a fenced folder | `worktree.create.before` (`path`) | source repo unfenced |
+| 4 | Create an agent in an existing workspace | `agent.create.before` | workspace made before the rule |
+| 5 | Reopen a stopped agent | `agent.open.before` (interactive) | agent made before the rule |
+| 6 | Open an agent's history | `agent.open.before` (history) | once with `blockHistoryOpens` off (allowed), once on (refused) |
+| 7 | Open a terminal in an existing workspace | `terminal.create.before` | workspace made before the rule |
+| 8 | Run setup in an existing worktree ("Run setup") | `command.run.before` (setup) | worktree and `paseo.json` made before the rule |
+| 9 | Archive that worktree | `command.run.before` (teardown) | teardown runs (default) |
+| 10 | Invalid settings (unknown key) | all | every row above refused, history included |
+| 11 | `enabled: false` | all | every row above allowed |
+
+`paseo run` needs a prompt: `paseo run --cwd <dir> "say hi"`. After each install or reload,
+`paseo plugin ls` must show `running`.
+
+## Phases
+
+Each phase ends with its checks, one commit per task, and a review checkpoint for Mustafa before
+the next phase builds on it.
+
+### Phase 0: repo and plan (done 2026-12-14)
+
+Repo `mustafasoylu/paseo-folder-fence`, `AGENTS.md`, this plan, Paseo project on the MacBook.
+
+### Phase 1: core fence, server only
+
+1. Scaffold with `paseo plugin init` into this repo (keep `requirements.paseo` as written, keep the
+   client entry for phase 3), add vitest, find where host settings are stored and how to seed
+   them. Done when: `npm run typecheck` passes, the plugin installs from the folder and reaches
+   `running`, and the seeding steps are recorded in the live checklist.
+2. `shared/settings.ts` and `server/match.ts` with unit tests: `~`, symlinked rule and target,
+   `link/..`, missing destination, `..` in a missing tail, permission error and symlink loop
+   (refused), segment boundary, case on a case-insensitive and a case-sensitive volume (a disk
+   image under `$TMPDIR`), trailing slash, `allowOnly`, relative rule and unknown key rejected.
+   Done when: the tests fail before the matcher exists and pass after.
+3. Wire the six hooks in `index.server.ts` with a shared `check(path)`, the failure policy and
+   best-effort notifications. Read the `workspace.create.before` source shapes from the installed
+   `@getpaseo/plugin` and `@getpaseo/protocol` types first. Unit-test each handler with fake
+   requests: fenced, unfenced, invalid settings, `read()` rejecting, `enabled: false`, failing
+   notification send. Done when: those tests pass.
+4. Live checklist rows 1–11 on the MacBook daemon. Done when: each result is recorded under
+   "Results".
+
+Checkpoint: Codex review of the phase (`codex exec review --base <phase base>`), then Mustafa.
+
+### Phase 2: provider rules
+
+1. `providerRules`: under a path, only the listed providers may run. Check `config.provider` in
+   `agent.create.before` and `provider` in `agent.open.before` (covers a provider switch on
+   resume). Unit tests first. Done when: tests pass and new live rows (disallowed provider
+   refused, listed provider allowed, in create and in reopen) pass.
+
+Checkpoint: Codex review, then Mustafa.
+
+### Phase 3: settings screen and checks in the app
+
+1. RPC `fence.check({ path })`, returning fenced or allowed and the matching rule, used by the UI.
+2. `addSettingsScreen`: list, add and remove fenced paths, `allowOnly` roots and provider rules
+   with `SettingsSection`, `SettingsCard`, `SettingsInput`, `SettingsSwitch`; a "Check a path"
+   row that calls the RPC. React Native only; run the DOM audit from the paseo-plugin skill.
+3. Command Center item "Folder Fence: check this workspace".
+   Done when: `ui-audit` passes on a wide window, a compact window and a dark theme, and a rule
+   saved in the screen refuses a *new* covered operation (live row 4 or 7) without a plugin reload.
+
+Checkpoint: Codex review, screenshots to Mustafa.
+
+### Phase 4: publish (needs Mustafa's yes for each outward step)
+
+1. `OVERVIEW.md` (what it does, how, setup, the limits above, data) without install commands;
+   README with install and development commands; `name`, `description`, `icon`, one English
+   screenshot with sample paths in `paseo-plugin.json`; MIT licence.
+2. Tag `v0.1.0`, install it on a test daemon with
+   `paseo plugin install github:mustafasoylu/paseo-folder-fence --ref v0.1.0`, and run the whole
+   live checklist again.
+3. Submit through the registry form (github.com/getpaseo/plugins, "submit plugin"), categories
+   `daemon-management` and `workspaces`, Git source at the tag.
+
+## Open questions for Mustafa
+
+1. History opens: allowed by default (read old chats of a fenced folder), refused with
+   `blockHistoryOpens`. Keep that default?
+2. Teardown commands in a fenced folder: allowed by default so archiving can clean up. Refusing
+   them keeps the worktree directory on archive. Keep that default?
+3. Publish through Git only (plan; no runtime dependencies) or also npm?
+
+## Results
+
+(Filled in as phases finish: commands run, outcomes, review rounds.)
