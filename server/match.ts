@@ -8,7 +8,7 @@ export type FenceVerdict =
   | { fenced: false }
   | {
       fenced: true;
-      reason: "fenced" | "outside-allow-only" | "unresolvable";
+      reason: "fenced" | "outside-allow-only" | "provider" | "unresolvable";
       rulePath?: string;
       note?: string;
       message: string;
@@ -117,6 +117,12 @@ async function resolveRoot(input: string, home: string): Promise<Root> {
   return { ...root, id: await identify(folderAt(root.segments, root.existing)) };
 }
 
+/** The deepest existing part must be a folder: a rule on a file would match no folder. */
+async function existingFolder(root: Resolved): Promise<void> {
+  const deepest = await statFolder(folderAt(root.segments, root.existing));
+  if (!deepest.isDirectory()) throw new Error("not a folder");
+}
+
 // Three passes so that all forms of a letter meet: σ and ς, ß and ẞ (both become "ss").
 const fold = (segment: string) =>
   segment.normalize("NFC").toLowerCase().toUpperCase().toLowerCase();
@@ -177,10 +183,15 @@ export async function matchFence(
   const fenced: { root: Root; rulePath: string; note?: string }[] = [];
   let rulePath = "";
   try {
-    for (rulePath of settings.allowOnly) allowOnly.push(await resolveRoot(rulePath, home));
+    for (rulePath of settings.allowOnly) {
+      const root = await resolveRoot(rulePath, home);
+      await existingFolder(root);
+      allowOnly.push(root);
+    }
     for (const rule of settings.fenced) {
       rulePath = rule.path;
       const root = await resolveRoot(rulePath, home);
+      await existingFolder(root);
       fenced.push({ root, rulePath, ...(rule.note && { note: rule.note }) });
     }
   } catch {
@@ -203,4 +214,109 @@ export async function matchFence(
   const { root, ...rule } = hit;
   const note = rule.note ? ` (${rule.note})` : "";
   return refuse("fenced", `${path} is fenced by ${rule.rulePath}${note}`, rule);
+}
+
+export async function matchProvider(
+  target: string,
+  provider: string | undefined,
+  settings: FenceSettings,
+  options: { home?: string } = {},
+): Promise<FenceVerdict> {
+  if (!settings.enabled || settings.providerRules.length === 0) return { fenced: false };
+  const home = options.home ?? defaultHome();
+  const refuse = (
+    reason: "provider" | "unresolvable",
+    text: string,
+    rule: { rulePath?: string; note?: string } = {},
+  ): FenceVerdict => ({ fenced: true, reason, ...rule, message: `Folder Fence: ${text}` });
+
+  let resolvedTarget: Resolved;
+  let ancestors: Ancestor[];
+  try {
+    resolvedTarget = await resolvePath(target, home);
+    ancestors = await identifyAncestors(resolvedTarget);
+  } catch {
+    return refuse("unresolvable", `${target} can't be resolved`);
+  }
+  const { path } = resolvedTarget;
+
+  // Every rule is resolved before any is applied, so one broken rule always refuses.
+  const rules: { root: Root; rulePath: string; providers: string[]; note?: string }[] = [];
+  let rulePath = "";
+  try {
+    for (const rule of settings.providerRules) {
+      rulePath = rule.path;
+      const root = await resolveRoot(rulePath, home);
+      // A rule on a file would match no folder and silently allow everything, so it refuses.
+      await existingFolder(root);
+      rules.push({
+        root,
+        rulePath,
+        providers: rule.providers,
+        ...(rule.note && { note: rule.note }),
+      });
+    }
+  } catch {
+    return refuse(
+      "unresolvable",
+      `${path} is refused because the rule path ${rulePath} can't be resolved`,
+      { rulePath },
+    );
+  }
+
+  // Every covering rule applies, so the provider has to be listed in all of them. Without a
+  // provider only the rule roots are checked, as the screen may ask before it knows one.
+  if (provider === undefined) return { fenced: false };
+  const hit = rules.find(
+    ({ root, providers }) =>
+      contains(root, resolvedTarget, ancestors, true) && !providers.includes(provider),
+  );
+  if (!hit) return { fenced: false };
+  const note = hit.note ? ` (${hit.note})` : "";
+  return refuse(
+    "provider",
+    `${provider} may not run in ${path}; ${hit.rulePath} allows only ${hit.providers.join(", ")}${note}`,
+    { rulePath: hit.rulePath, ...(hit.note && { note: hit.note }) },
+  );
+}
+
+export type RulePathDescription =
+  | { ok: true; resolved: string }
+  | { ok: false; problem: string };
+
+/** A short reason for the settings screen; resolution errors are internal text. */
+function describeProblem(error: unknown): string {
+  const code = (error as NodeJS.ErrnoException).code;
+  if (code === "ENOTDIR") return "goes through a file";
+  if (code === "ELOOP") return "is a link loop";
+  if (code === "EACCES" || code === "EPERM") return "can't be read";
+  const message = error instanceof Error ? error.message : "";
+  if (message === "not absolute") return "isn't an absolute path or ~/…";
+  if (message === "not a folder") return "isn't a folder";
+  if (message === "dangling link") return "is a dangling link";
+  if (message === "dot segment after a missing folder") {
+    return "contains . or .. after a folder that doesn't exist";
+  }
+  return "can't be read";
+}
+
+/**
+ * Resolves a path the way a rule root is resolved, as a value the settings screen can show.
+ * Never throws: an unusable path is an answer, not a failure.
+ */
+export async function describeRulePath(
+  path: string,
+  options: { home?: string } = {},
+): Promise<RulePathDescription> {
+  const home = options.home ?? defaultHome();
+  if (!isAbsolute(expandHome(path, home))) {
+    return { ok: false, problem: "isn't an absolute path or ~/…" };
+  }
+  try {
+    const root = await resolveRoot(path, home);
+    await existingFolder(root);
+    return { ok: true, resolved: root.path };
+  } catch (error) {
+    return { ok: false, problem: describeProblem(error) };
+  }
 }

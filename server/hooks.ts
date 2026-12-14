@@ -1,5 +1,4 @@
 import { createHash } from "node:crypto";
-import { resolve } from "node:path";
 import type {
   PluginHookRequests,
   PluginNotificationSendInput,
@@ -7,7 +6,8 @@ import type {
   PluginSettingsState,
 } from "@getpaseo/plugin/server";
 import type { FenceSettings, fenceSettings } from "../shared/settings";
-import { defaultHome, expandHome, matchFence } from "./match";
+import { matchFolderForms } from "./forms";
+import { defaultHome, matchFence, matchProvider } from "./match";
 
 export interface FenceHookDeps {
   readSettings: () => Promise<PluginSettingsState<typeof fenceSettings.schema>>;
@@ -64,15 +64,32 @@ export function createFenceHooks(deps: FenceHookDeps): FenceHooks {
     if (!settings) {
       refuse(paths[0] ?? "(no folder)", "invalid-settings", "Folder Fence: settings are invalid");
     }
+    const rules = settings;
     const home = deps.home ?? defaultHome();
     for (const path of paths) {
       // Paseo may keep the lexical form (`link/..` collapsed as text), so both must be allowed.
-      const lexical = resolve(expandHome(path, home));
-      for (const form of new Set([path, lexical])) {
-        const verdict = await matchFence(form, settings, { home });
-        if (verdict.fenced) refuse(path, verdict.reason, verdict.message);
-      }
+      const verdict = await matchFolderForms(path, home, (form) =>
+        matchFence(form, rules, { home }),
+      );
+      if (verdict.fenced) refuse(path, verdict.reason, verdict.message);
     }
+  }
+
+  /** Provider rules run after the fence check, on both forms of the folder as `enforce` does. */
+  async function enforceProvider(
+    settings: FenceSettings | undefined,
+    provider: string,
+    path: string,
+  ) {
+    if (!settings) {
+      refuse(path, "invalid-settings", "Folder Fence: settings are invalid");
+    }
+    const rules = settings;
+    const home = deps.home ?? defaultHome();
+    const verdict = await matchFolderForms(path, home, (form) =>
+      matchProvider(form, provider, rules, { home }),
+    );
+    if (verdict.fenced) refuse(path, verdict.reason, verdict.message);
   }
 
   const check = async (...paths: string[]) => enforce(await readSettings(), ...paths);
@@ -104,11 +121,16 @@ export function createFenceHooks(deps: FenceHookDeps): FenceHooks {
       const { repoRoot, sourceCheckout, path } = request;
       await check(...[repoRoot, sourceCheckout, path].filter((value) => value !== undefined));
     },
-    "agent.create.before": async ({ request }) => check(request.config.cwd),
+    "agent.create.before": async ({ request }) => {
+      const settings = await readSettings();
+      await enforce(settings, request.config.cwd);
+      await enforceProvider(settings, request.config.provider, request.config.cwd);
+    },
     "agent.open.before": async ({ request }) => {
       const settings = await readSettings();
       if (request.purpose === "history" && settings && !settings.blockHistoryOpens) return;
       await enforce(settings, request.cwd);
+      await enforceProvider(settings, request.provider, request.cwd);
     },
     "terminal.create.before": async ({ request }) => check(request.cwd),
     // Teardown stays allowed so that archiving can still clean up a fenced worktree.

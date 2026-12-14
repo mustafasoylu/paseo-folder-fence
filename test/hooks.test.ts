@@ -46,16 +46,20 @@ const requests = {
       sourceCheckout: extra.source ?? open,
       path,
     }) satisfies PluginHookRequests["worktree.create.before"],
-  "agent.create.before": (cwd: string) =>
+  "agent.create.before": (cwd: string, provider = "codex") =>
     ({
-      config: { provider: "codex", cwd },
+      config: { provider, cwd },
       workspaceId: null,
     }) satisfies PluginHookRequests["agent.create.before"],
-  "agent.open.before": (cwd: string, purpose: "interactive" | "history" = "interactive") =>
+  "agent.open.before": (
+    cwd: string,
+    purpose: "interactive" | "history" = "interactive",
+    provider = "codex",
+  ) =>
     ({
       agentId: "agent-1",
       workspaceId: null,
-      provider: "codex",
+      provider,
       cwd,
       reason: "resume",
       purpose,
@@ -305,6 +309,84 @@ describe("history opens", () => {
   });
 });
 
+describe("provider rules", () => {
+  const rules = (providers: string[], extra: object = {}) =>
+    ready({ providerRules: [{ path: fenced, providers }], ...extra });
+  const create = (folder: string, provider: string, fenceHooks = hooks()) =>
+    fenceHooks["agent.create.before"]({
+      request: requests["agent.create.before"](folder, provider),
+    });
+  const openAgent = (folder: string, provider: string, fenceHooks = hooks()) =>
+    fenceHooks["agent.open.before"]({
+      request: requests["agent.open.before"](folder, "interactive", provider),
+    });
+  const openHistory = (folder: string, provider: string, fenceHooks = hooks()) =>
+    fenceHooks["agent.open.before"]({
+      request: requests["agent.open.before"](folder, "history", provider),
+    });
+  const providerMessage = (provider: string, providers: string[]) =>
+    `Folder Fence: ${provider} may not run in ${fenced}; ${fenced} allows only ${providers.join(", ")}`;
+
+  it("allows a listed provider to create an agent", async () => {
+    state = rules(["codex"]);
+    await expect(create(fenced, "codex")).resolves.toBeUndefined();
+    expect(notify).not.toHaveBeenCalled();
+  });
+
+  it("refuses an unlisted provider creating an agent", async () => {
+    state = rules(["claude"]);
+    await expect(create(fenced, "codex")).rejects.toThrow(providerMessage("codex", ["claude"]));
+    expect(logs).toEqual([`folder-fence: refused ${fenced} (provider)`]);
+    expect(notify).toHaveBeenCalledOnce();
+  });
+
+  it("doesn't apply provider rules outside their folder", async () => {
+    state = rules(["claude"]);
+    await expect(create(open, "codex")).resolves.toBeUndefined();
+  });
+
+  it("refuses an unlisted provider reopening an agent", async () => {
+    state = rules(["claude"]);
+    await expect(openAgent(fenced, "codex")).rejects.toThrow(
+      providerMessage("codex", ["claude"]),
+    );
+  });
+
+  it("allows a listed provider reopening an agent", async () => {
+    state = rules(["codex"]);
+    await expect(openAgent(fenced, "codex")).resolves.toBeUndefined();
+  });
+
+  it("allows a history open by default", async () => {
+    state = rules(["claude"]);
+    await expect(openHistory(fenced, "codex")).resolves.toBeUndefined();
+  });
+
+  it("checks a history open with blockHistoryOpens", async () => {
+    state = rules(["claude"], { blockHistoryOpens: true });
+    await expect(openHistory(fenced, "codex")).rejects.toThrow(
+      providerMessage("codex", ["claude"]),
+    );
+    state = rules(["codex"], { blockHistoryOpens: true });
+    await expect(openHistory(fenced, "codex")).resolves.toBeUndefined();
+  });
+
+  it("refuses with invalid settings, history included", async () => {
+    state = invalid;
+    await expect(create(open, "codex")).rejects.toThrow(invalidMessage);
+    await expect(openAgent(open, "codex")).rejects.toThrow(invalidMessage);
+    await expect(openHistory(open, "codex")).rejects.toThrow(invalidMessage);
+  });
+
+  // Paseo may store the lexical form, which is inside the rule folder.
+  it("checks the lexical form of the folder too", async () => {
+    state = rules(["claude"]);
+    await expect(create(`${fenced}/link/..`, "codex")).rejects.toThrow(
+      `Folder Fence: codex may not run in ${fenced}; ${fenced} allows only claude`,
+    );
+  });
+});
+
 it("allows teardown without a check, even with invalid settings", async () => {
   const teardown = () =>
     hooks()["command.run.before"]({
@@ -365,19 +447,28 @@ describe("refusal log and notification", () => {
   });
 });
 
-it("registers the settings and the six hooks", async () => {
+it("registers the settings, the six hooks and both RPCs", async () => {
   const added = new Map<string, (payload: { request: unknown }) => Promise<unknown>>();
+  const handled = new Map<string, (input: unknown) => Promise<unknown>>();
   const registerSettings = vi.fn(() => ({ read: async () => state }));
   const send = vi.fn(notify);
   contribute({
     registerSettings,
     addHook: (name: string, handler: (payload: { request: unknown }) => Promise<unknown>) =>
       added.set(name, handler),
+    handle: (contract: { name: string }, handler: (input: unknown) => Promise<unknown>) =>
+      handled.set(contract.name, handler),
     notifications: { send },
   } as unknown as PluginServerContext);
 
   expect(registerSettings).toHaveBeenCalledWith(fenceSettings);
   expect([...added.keys()].sort()).toEqual([...names].sort());
+  expect([...handled.keys()].sort()).toEqual(["fence.check", "fence.resolve-paths"]);
+  const check = handled.get("fence.check")!;
+  await expect(check({ path: fenced })).resolves.toMatchObject({
+    settings: "ready",
+    verdict: { fenced: true, reason: "fenced" },
+  });
   const log = vi.spyOn(console, "log").mockImplementation(() => {});
   const terminal = added.get("terminal.create.before")!;
   await expect(terminal({ request: requests["terminal.create.before"](fenced) })).rejects.toThrow(

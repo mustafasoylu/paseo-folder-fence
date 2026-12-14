@@ -1,6 +1,6 @@
 # Folder Fence: plan
 
-Status: phase 1 done and reviewed. Next: Mustafa's phase 1 checkpoint, then phase 2.
+Status: phases 1 merged; phases 2 and 3 done and reviewed on `feature/fence-phase-3` (stacked on phase 2), waiting for Mustafa's checkpoint and merge yes. Next: phase 4.
 Paseo used for this plan: 0.21.1 (daemon and app). Docs read on 2026-12-14:
 [hooks](https://paseo.sh/docs/plugins/hooks.md), [reference](https://paseo.sh/docs/plugins/reference.md),
 [publishing](https://paseo.sh/docs/plugins/publishing.md). Plan reviewed by Codex on 2026-12-14
@@ -58,9 +58,9 @@ const rulePath = z.string().refine(isAbsoluteOrHome, "must be absolute or start 
       .default([]),
     allowOnly: z.array(rulePath).default([]), // when non-empty, everything outside is fenced
     blockHistoryOpens: z.boolean().default(false),
+    providerRules: z.array(z.object({ path: rulePath, providers: z.array(z.string().min(1)).min(1), note: z.string().max(200).optional() }).strict()).default([]),
   }).strict(),                                // unknown keys make the document invalid
 }
-// Phase 2 adds: providerRules: [{ path, providers: string[], note? }]
 ```
 
 - `.strict()` everywhere, so a typo such as `{"fence": [...]}` makes the document `invalid`
@@ -68,6 +68,7 @@ const rulePath = z.string().refine(isAbsoluteOrHome, "must be absolute or start 
 - Parsing `{}` gives an empty, enabled fence that allows everything, so installing the plugin
   changes nothing until rules are added. A missing or deleted settings document also gets these
   defaults from Paseo, so deleting it clears the fence (a listed limit, like disabling the plugin).
+- A rule path is capped at 4096 characters, the same limit as the check RPC.
 
 ### Path matching (`server/match.ts`, unit-tested)
 
@@ -81,6 +82,8 @@ const rulePath = z.string().refine(isAbsoluteOrHome, "must be absolute or start 
 - Any error other than "does not exist" (permission denied, symlink loop, dangling link) gives a
   refusal, never an allow.
 - Rule paths are resolved the same way when they are checked.
+- A rule path that resolves to something other than a folder (a regular file, for example) refuses
+  every check.
 - Compare whole path segments: `/code/a` fences `/code/a` and `/code/a/x`, not `/code/ab`.
 - Case (checked in task 2): `realpath.native` returns the on-disk case and Unicode form on macOS,
   so existing folders are compared exactly. It can't correct folders that don't exist yet, so the
@@ -107,6 +110,7 @@ const rulePath = z.string().refine(isAbsoluteOrHome, "must be absolute or start 
 | `terminal.create.before` | `cwd` | throw: no terminal |
 | `command.run.before` | `cwd`, for `setup`. `teardown` is allowed by default so archiving can still clean up a worktree (open question 2) | throw: command refused |
 
+- `providerRules`: under a rule folder, only the listed agent providers may run. Every rule that covers the folder applies, so the provider must be listed in all of them; checked in `agent.create.before` (`config.provider`) and `agent.open.before` (`provider`, under the same history rule), for the requested and the lexical form of the folder, after the fence check. Provider IDs compare exactly (case-sensitive). Error text: `Folder Fence: <provider> may not run in <path>; <rule path> allows only <p1>, <p2> (<note>)`.
 - Error text: `Folder Fence: <path> is fenced by <rule path>` plus the note, if any.
 - `agent.open.before` also catches agents that existed before a rule was added, but only when they
   are opened again (see limits).
@@ -284,11 +288,14 @@ Checkpoint: Codex review, then Mustafa.
 ### Phase 3: settings screen and checks in the app
 
 1. RPC `fence.check({ path })`, returning fenced or allowed and the matching rule, used by the UI.
+   `fence.check({ path, provider? })` → `{ settings, verdict }` and `fence.resolve-paths({ paths })` → `{ results }` (`path`, `ok`, `resolved?`, `problem?`).
 2. `addSettingsScreen` (warn when a rule path can't be resolved on this host, e.g. a Windows path
    on a macOS daemon, since it makes every check refuse): list, add and remove fenced paths, `allowOnly` roots and provider rules
    with `SettingsSection`, `SettingsCard`, `SettingsInput`, `SettingsSwitch`; a "Check a path"
    row that calls the RPC. React Native only; run the DOM audit from the paseo-plugin skill.
 3. Command Center item "Folder Fence: check this workspace".
+   Opens the settings screen with the workspace folder pre-filled and checked, since the client
+   has no toast API outside components.
    Done when: `ui-audit` passes on a wide window, a compact window and a dark theme, and a rule
    saved in the screen refuses a *new* covered operation (live row 4 or 7) without a plugin reload.
 
@@ -427,3 +434,57 @@ notification or when sending a message.
   - home is taken from `HOME` first, as Paseo does.
 - 116/116 tests pass outside the sandbox; typecheck passes. That used up both fix rounds, so no
   third review ran (Codex quota is scarce).
+
+### Phase 2 task 1: provider rules (2026-12-14)
+
+- Implemented by OpenCode (DeepSeek V4.1 Flash) in one pass with no fix round. Before the
+  implementation 119 of the new tests failed; afterwards typecheck passes and 136/136 tests pass
+  outside the sandbox.
+- Live rows on the test daemon (Paseo 0.21.1, plugin reloaded after each seed):
+
+| Row | Setup | Result |
+|---|---|---|
+| Create, unlisted provider | rule `fenced-plain` → `claude`; `opencode` agent in `fenced-plain` | refused by `agent.create.before` with the provider message and note |
+| Create outside the rule | same rule; `opencode` agent in `open-plain` | allowed, the agent ran |
+| Create, listed provider | rule → `opencode` | allowed, the agent ran |
+| Reopen after the rule changes | rule → `claude`; prompt the existing `opencode` agent | refused by `agent.open.before`, the agent stays idle |
+| Reopen, listed again | rule → `opencode`, `claude`; prompt again | allowed, the agent completed |
+
+- A provider switch on resume isn't reachable from the CLI. The unit tests cover it, because
+  `agent.open.before` checks the provider it is given.
+
+### Phase 2 review (2026-12-14, Codex on Sol)
+
+- One finding: a provider rule that points to a regular file matched no folder and so silently
+  allowed every provider. Fixed in fdafcb2: such a rule now refuses every provider check. (A
+  `fenced` rule on a file can't hide a folder, and an `allowOnly` entry on a file already refuses
+  everything outside it.) Typecheck passes; 137/137 tests pass.
+- The re-review found nothing. One fix round used.
+
+### Phase 3 (2026-12-14)
+
+- Task 1, RPCs `fence.check` and `fence.resolve-paths` (DeepSeek). Paseo only accepts lowercase RPC
+  names, so the plan's `fence.resolvePaths` became `fence.resolve-paths`.
+- A rule path whose deepest existing part isn't a folder now refuses every check, for every rule
+  kind (DeepSeek), so the screen's warning holds.
+- Task 2, the settings screen (Sonnet). Task 3, the Command Center item (DeepSeek). The item opens
+  the settings screen with the workspace folder pre-filled and checked, because the client has no
+  toast API outside components.
+- UI checks on the test daemon's web UI in headless Chromium, on a wide window (1400×900), a
+  compact one (390×844) and the dark theme. Checked:
+  - adding a rule saves it, and a relative path is rejected inline;
+  - removing works;
+  - a Windows path shows the warning and refuses every check;
+  - invalid settings show the warning, Reload and Reset, and Reset restores defaults;
+  - "Check a path" works;
+  - the Command Center item opens the screen with a refusal shown.
+- A rule added in the screen refused a new agent with no plugin reload, both for a fenced folder
+  and for a provider rule.
+- Review (Codex on Sol), two fix rounds:
+  - round 1 (6622bae): `fence.check` without a provider still validates provider rule roots;
+    folder paths aren't trimmed; add-form drafts survive a failed reload; rule paths are capped
+    at 4096 characters;
+  - round 2: the check draft survives reloads; over-long paths get their own error.
+  No third review.
+- Typecheck passes, 188/188 tests pass and the DOM audit is empty. Not unit-tested, because there's
+  no component test harness: keeping the drafts across reloads.
