@@ -1,6 +1,6 @@
 # Folder Fence: plan
 
-Status: phase 1 merged; phase 2 done and reviewed (waiting for Mustafa's merge yes). Phase 3 in progress on `feature/fence-phase-3`, stacked on phase 2.
+Status: phases 1 merged; phases 2 and 3 done and reviewed on `feature/fence-phase-3` (stacked on phase 2), waiting for Mustafa's checkpoint and merge yes. Next: phase 4.
 Paseo used for this plan: 0.21.1 (daemon and app). Docs read on 2026-12-14:
 [hooks](https://paseo.sh/docs/plugins/hooks.md), [reference](https://paseo.sh/docs/plugins/reference.md),
 [publishing](https://paseo.sh/docs/plugins/publishing.md). Plan reviewed by Codex on 2026-12-14
@@ -460,3 +460,31 @@ notification or when sending a message.
   `fenced` rule on a file can't hide a folder, and an `allowOnly` entry on a file already refuses
   everything outside it.) Typecheck passes; 137/137 tests pass.
 - The re-review found nothing. One fix round used.
+
+### Phase 3 (2026-12-14)
+
+- Task 1, RPCs `fence.check` and `fence.resolve-paths` (DeepSeek). Paseo only accepts lowercase RPC
+  names, so the plan's `fence.resolvePaths` became `fence.resolve-paths`.
+- A rule path whose deepest existing part isn't a folder now refuses every check, for every rule
+  kind (DeepSeek), so the screen's warning holds.
+- Task 2, the settings screen (Sonnet). Task 3, the Command Center item (DeepSeek). The item opens
+  the settings screen with the workspace folder pre-filled and checked, because the client has no
+  toast API outside components.
+- UI checks on the test daemon's web UI in headless Chromium, on a wide window (1400×900), a
+  compact one (390×844) and the dark theme. Checked:
+  - adding a rule saves it, and a relative path is rejected inline;
+  - removing works;
+  - a Windows path shows the warning and refuses every check;
+  - invalid settings show the warning, Reload and Reset, and Reset restores defaults;
+  - "Check a path" works;
+  - the Command Center item opens the screen with a refusal shown.
+- A rule added in the screen refused a new agent with no plugin reload, both for a fenced folder
+  and for a provider rule.
+- Review (Codex on Sol), two fix rounds:
+  - round 1 (6622bae): `fence.check` without a provider still validates provider rule roots;
+    folder paths aren't trimmed; add-form drafts survive a failed reload; rule paths are capped
+    at 4096 characters;
+  - round 2: the check draft survives reloads; over-long paths get their own error.
+  No third review.
+- Typecheck passes, 188/188 tests pass and the DOM audit is empty. Not unit-tested, because there's
+  no component test harness: keeping the drafts across reloads.
