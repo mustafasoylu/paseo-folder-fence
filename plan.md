@@ -332,16 +332,13 @@ Checkpoint: Mustafa reviews icon, screenshots, overview and submission draft.
 2. Submit through the registry form (github.com/getpaseo/plugins, "submit plugin"), categories
    `daemon-management` and `workspaces`, Git source at the tag.
 
-## Open questions for Mustafa
-
-1. `blockHistoryOpens` doesn't hide old chats in the app (live row 6). Keep it as is with the
-   limit stated, rename it, or drop it before release?
-
 ## Decisions (Mustafa, 2026-12-14)
 
 1. History opens are allowed by default and refused with `blockHistoryOpens`.
 2. Teardown commands in a fenced folder are allowed by default so archiving can clean up.
 3. Publish through Git only; no npm package.
+4. `blockHistoryOpens` stays as it is. Its limit (old chats stay readable in the app, live row 6)
+   is accepted and stated in the README and `OVERVIEW.md`.
 
 ## Results
 
