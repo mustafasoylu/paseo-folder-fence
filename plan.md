@@ -1,6 +1,6 @@
 # Folder Fence: plan
 
-Status: phase 1 tasks 1–3 done; task 4 live checklist done except rows 6, 8 and 9 (need the app).
+Status: phase 1 tasks 1–4 done. Next: phase 1 review (Codex), then Mustafa's checkpoint.
 Paseo used for this plan: 0.21.1 (daemon and app). Docs read on 2026-12-14:
 [hooks](https://paseo.sh/docs/plugins/hooks.md), [reference](https://paseo.sh/docs/plugins/reference.md),
 [publishing](https://paseo.sh/docs/plugins/publishing.md). Plan reviewed by Codex on 2026-12-14
@@ -136,6 +136,9 @@ const rulePath = z.string().refine(isAbsoluteOrHome, "must be absolute or start 
 - Restoring a missing archived worktree recreates it at its recorded path without either
   `worktree.create` hook, so a worktree made before its folder was fenced can come back. Its
   agents, terminals and setup are still refused.
+- `blockHistoryOpens` covers only history opens that start the provider. The app shows an
+  archived or stopped agent from Paseo's stored timeline without opening it, so old chats of a
+  fenced folder stay readable in the app.
 - Rules apply to new operations. Saving a rule doesn't stop running turns, open terminals or
   surviving terminals that Paseo adopts after a restart. An open agent is checked again only when
   Paseo reopens it (for example after a plugin reload, before its next prompt once it is idle).
@@ -329,6 +332,11 @@ Checkpoint: Mustafa reviews icon, screenshots, overview and submission draft.
 2. Submit through the registry form (github.com/getpaseo/plugins, "submit plugin"), categories
    `daemon-management` and `workspaces`, Git source at the tag.
 
+## Open questions for Mustafa
+
+1. `blockHistoryOpens` doesn't hide old chats in the app (live row 6). Keep it as is with the
+   limit stated, rename it, or drop it before release?
+
 ## Decisions (Mustafa, 2026-12-14)
 
 1. History opens are allowed by default and refused with `blockHistoryOpens`.
@@ -383,11 +391,21 @@ git guard blocks those commits, so they use `feature/scratch`.
 | 3 | refused by `worktree.create.before` (`path` under the fenced worktree root) | worktree created | source repo unfenced |
 | 4 | refused by `agent.create.before` | agent created | `run --workspace <made before the rule>` |
 | 5 | refused by `agent.open.before` | reloaded | `paseo agent reload <made before the rule>` |
-| 6 | open | open | needs the app: `paseo logs` and `inspect` read the stored timeline without opening the agent |
+| 6 | not refused, also with `blockHistoryOpens` | archived chat shown | the app shows an archived agent from Paseo's stored timeline without an `agent.open` (also after a daemon restart); see the limit on history opens |
 | 7 | refused by `terminal.create.before` | terminal created | `terminal create --workspace <made before the rule>` |
-| 8 | open | open | needs the app ("Run setup"); setup ran for the worktree made before the rule |
-| 9 | open | open | needs the app (archive a worktree workspace) |
+| 8 | not reachable | setup ran at creation | 0.21.1 has no "Run setup" action (menus, Command Center, explorer); setup only runs at worktree creation, after `worktree.create.before` checked the same path. Covered by unit tests |
+| 9 | archive allowed, worktree removed | – | fenced worktree workspace archived from the app; teardown not refused |
 | 10 | rows 1, 3, 4, 5, 7 refused with `settings are invalid` on open folders | – | unknown key `fence` |
 | 11 | rows 1, 3, 4, 5, 7 allowed on fenced folders | – | `enabled: false` |
 
 Repeated refusals of one path logged `notification deduplicated`, as expected.
+
+Rows 6, 8 and 9 were driven in headless Chromium (`playwright-core` in a temp folder, using the
+cached Playwright Chromium) against the test daemon's own web app: `features.webUi` in its
+`config.json` with `distDir` pointing at `Paseo.app/Contents/Resources/app-dist`. The everyday
+app and daemon were not touched.
+
+Seen in the app: opening a workspace whose agent sits in a fenced folder makes the app retry
+resuming that agent (after about 1, 2 and 4 seconds); each try is refused by `agent.open.before`,
+but the tab keeps showing the old chat without an error. The user learns of it from the first
+notification or when sending a message.
