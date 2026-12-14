@@ -1,6 +1,6 @@
 # Folder Fence: plan
 
-Status: phase 1 tasks 1–3 done. Next: phase 1, task 4 (live checklist).
+Status: phase 1 tasks 1–3 done; task 4 live checklist done except rows 6, 8 and 9 (need the app).
 Paseo used for this plan: 0.21.1 (daemon and app). Docs read on 2026-12-14:
 [hooks](https://paseo.sh/docs/plugins/hooks.md), [reference](https://paseo.sh/docs/plugins/reference.md),
 [publishing](https://paseo.sh/docs/plugins/publishing.md). Plan reviewed by Codex on 2026-12-14
@@ -368,3 +368,26 @@ Checkpoint: Mustafa reviews icon, screenshots, overview and submission draft.
 - Choices: an unknown workspace source kind is checked by its `path`/`cwd` strings, else refused;
   settings are read once per hook call. Paseo wraps the error, so users see
   `Plugin folder-fence <hook> failed: Folder Fence: …`.
+
+### Phase 1 task 4: live checklist (2026-12-14, test daemon on 127.0.0.1:6868, Paseo 0.21.1)
+
+Driven with the CLI (`paseo --host 127.0.0.1:6868 …` with the caller's `PASEO_*` variables
+unset, otherwise `run` targets the caller's workspace). Agents used OpenCode Go DeepSeek V4.1
+Flash with a one-word prompt. Scratch repos must not be on `main` or an unprefixed branch: the
+git guard blocks those commits, so they use `feature/scratch`.
+
+| # | Fenced | Unfenced | Notes |
+|---|---|---|---|
+| 1 | refused by `workspace.create.before`, rule shown | workspace and agent created | `run --new-workspace local` |
+| 2 | refused by `workspace.create.before` (source `cwd`) | worktree created | the CLI always sends the source `cwd`, so the `repoRoot` check in `worktree.create.before` is covered by unit tests only |
+| 3 | refused by `worktree.create.before` (`path` under the fenced worktree root) | worktree created | source repo unfenced |
+| 4 | refused by `agent.create.before` | agent created | `run --workspace <made before the rule>` |
+| 5 | refused by `agent.open.before` | reloaded | `paseo agent reload <made before the rule>` |
+| 6 | open | open | needs the app: `paseo logs` and `inspect` read the stored timeline without opening the agent |
+| 7 | refused by `terminal.create.before` | terminal created | `terminal create --workspace <made before the rule>` |
+| 8 | open | open | needs the app ("Run setup"); setup ran for the worktree made before the rule |
+| 9 | open | open | needs the app (archive a worktree workspace) |
+| 10 | rows 1, 3, 4, 5, 7 refused with `settings are invalid` on open folders | – | unknown key `fence` |
+| 11 | rows 1, 3, 4, 5, 7 allowed on fenced folders | – | `enabled: false` |
+
+Repeated refusals of one path logged `notification deduplicated`, as expected.
