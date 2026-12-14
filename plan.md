@@ -1,6 +1,6 @@
 # Folder Fence: plan
 
-Status: phase 1 done and reviewed. Next: Mustafa's phase 1 checkpoint, then phase 2.
+Status: phase 1 merged. Phase 2 task 1 done; next: phase 2 review (Sol), then Mustafa's checkpoint.
 Paseo used for this plan: 0.21.1 (daemon and app). Docs read on 2026-12-14:
 [hooks](https://paseo.sh/docs/plugins/hooks.md), [reference](https://paseo.sh/docs/plugins/reference.md),
 [publishing](https://paseo.sh/docs/plugins/publishing.md). Plan reviewed by Codex on 2026-12-14
@@ -428,3 +428,21 @@ notification or when sending a message.
   - home is taken from `HOME` first, as Paseo does.
 - 116/116 tests pass outside the sandbox; typecheck passes. That used up both fix rounds, so no
   third review ran (Codex quota is scarce).
+
+### Phase 2 task 1: provider rules (2026-12-14)
+
+- Implemented by OpenCode (DeepSeek V4.1 Flash) in one pass with no fix round. Before the
+  implementation 119 of the new tests failed; afterwards typecheck passes and 136/136 tests pass
+  outside the sandbox.
+- Live rows on the test daemon (Paseo 0.21.1, plugin reloaded after each seed):
+
+| Row | Setup | Result |
+|---|---|---|
+| Create, unlisted provider | rule `fenced-plain` → `claude`; `opencode` agent in `fenced-plain` | refused by `agent.create.before` with the provider message and note |
+| Create outside the rule | same rule; `opencode` agent in `open-plain` | allowed, the agent ran |
+| Create, listed provider | rule → `opencode` | allowed, the agent ran |
+| Reopen after the rule changes | rule → `claude`; prompt the existing `opencode` agent | refused by `agent.open.before`, the agent stays idle |
+| Reopen, listed again | rule → `opencode`, `claude`; prompt again | allowed, the agent completed |
+
+- A provider switch on resume isn't reachable from the CLI. The unit tests cover it, because
+  `agent.open.before` checks the provider it is given.
