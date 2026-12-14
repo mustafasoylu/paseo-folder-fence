@@ -1,6 +1,6 @@
 # Folder Fence: plan
 
-Status: phase 0 done (repo and plan). Next: phase 1.
+Status: phase 0 done (repo and plan). Next: phase 1, task 1.
 Paseo used for this plan: 0.21.1 (daemon and app). Docs read on 2026-12-14:
 [hooks](https://paseo.sh/docs/plugins/hooks.md), [reference](https://paseo.sh/docs/plugins/reference.md),
 [publishing](https://paseo.sh/docs/plugins/publishing.md). Plan reviewed by Codex on 2026-12-14
@@ -146,9 +146,36 @@ No network calls, no commands, nothing installed. The plugin reads its settings 
 system metadata of checked paths. Refusal notifications contain the refused path and the rule
 note; Paseo delivers them to the clients connected to that host (desktop, web, phone push).
 
+## Way of working (agreed 2026-12-14)
+
+- One branch per phase, `feature/fence-phase-<n>`, from a fresh `origin/main`; each task is one
+  commit on it. Merging into `main` needs Mustafa's yes.
+- The orchestrating agent owns every task: it writes the brief, checks the result, commits and
+  pushes. Implementation is delegated through Paseo agents in this repo:
+  - easy tasks (bounded code with a clear spec): OpenCode with a DeepSeek model;
+  - harder tasks (path resolution edge cases, hook wiring, the settings screen): a Claude agent
+    on Mustafa's Claude subscription, model chosen per task.
+- Each brief holds the task text, its "done when", the files it may touch, and the rules: tests
+  first and shown failing, no commits, no new dependencies, no real paths, runtime boundaries
+  from `AGENTS.md`. The orchestrator then runs `npm run typecheck` and `npm test` itself and
+  confirms the tests fail without the implementation. At most two fix rounds per task with the
+  implementing agent; after that the orchestrator finishes the task and says so.
+- Environment-heavy tasks (scaffold, daemon setup, live checklist, publishing) stay with the
+  orchestrator.
+- Phase end: `codex exec review --base origin/main`, at most three fix rounds, then a Paseo
+  notification to Mustafa and a pause until he answers.
+
+## Test daemon
+
+Live checks never use the daemon that runs Mustafa's own agents: a broken hook or the
+fail-closed row (invalid settings) would block every agent and terminal on it. They run on a
+separate daemon with its own home under `$TMPDIR` and its own port, started and stopped for each
+check session (phase 1 task 1 records the exact commands here). The plugin is installed on the
+everyday daemon only after it is published, and only with an empty fence.
+
 ## Live checklist
 
-Run on a test daemon with throwaway folders under `$TMPDIR`: a scratch git repo `fenced-repo` with
+Run on the test daemon with throwaway folders under `$TMPDIR`: a scratch git repo `fenced-repo` with
 one commit, its fence rule, and an unfenced scratch repo `open-repo`. Never real projects.
 Before the settings screen exists, seed the settings document on the daemon (phase 1 task 1 finds
 where Paseo stores it and records that here; confirm with `read()` in the plugin log). Each row is
@@ -197,7 +224,7 @@ Repo `mustafasoylu/paseo-folder-fence`, `AGENTS.md`, this plan, Paseo project on
    `@getpaseo/plugin` and `@getpaseo/protocol` types first. Unit-test each handler with fake
    requests: fenced, unfenced, invalid settings, `read()` rejecting, `enabled: false`, failing
    notification send. Done when: those tests pass.
-4. Live checklist rows 1–11 on the MacBook daemon. Done when: each result is recorded under
+4. Live checklist rows 1–11 on the test daemon. Done when: each result is recorded under
    "Results".
 
 Checkpoint: Codex review of the phase (`codex exec review --base <phase base>`), then Mustafa.
@@ -223,24 +250,51 @@ Checkpoint: Codex review, then Mustafa.
 
 Checkpoint: Codex review, screenshots to Mustafa.
 
-### Phase 4: publish (needs Mustafa's yes for each outward step)
+### Phase 4: listing material
 
-1. `OVERVIEW.md` (what it does, how, setup, the limits above, data) without install commands;
-   README with install and development commands; `name`, `description`, `icon`, one English
-   screenshot with sample paths in `paseo-plugin.json`; MIT licence.
-2. Tag `v0.1.0`, install it on a test daemon with
-   `paseo plugin install github:mustafasoylu/paseo-folder-fence --ref v0.1.0`, and run the whole
+What the registry needs (publishing guide and the registry's `REVIEW.md`, read 2026-12-14):
+
+- `paseo-plugin.json`: `name` ("Folder Fence"), a one-sentence `description`, `icon` (optional,
+  package-relative PNG; SVG not accepted) and `media` (PNG, JPG, WebP or GIF; the first image is
+  the card thumbnail). Paths are relative to the manifest, inside the plugin folder (`assets/`).
+- The settings screen from phase 3 is a visual interface, so at least one English screenshot of
+  it is required, taken with Paseo set to Settings → Language → English, with sample paths only.
+- `OVERVIEW.md` beside the manifest, in order: what it does, how it works, setup (settings,
+  supported OS and Paseo versions), capabilities, settings, data access and the limits above.
+  Plain factual sentence case; no marketing, badges, changelog, contributing or licence sections.
+  The validator rejects `paseo plugin add`, `npm install` and `npm i` anywhere in it.
+- Reviewers inspect the artifact without running it and record capabilities (file-system reads,
+  notifications); the overview should state those plainly so the scorecard matches.
+- Optional, not planned: `zh-CN` translations (`translations` in the manifest, `OVERVIEW.zh-CN.md`)
+  and `funding` links.
+
+Tasks:
+
+1. Research the open details: icon size and style used by listed plugins (check a few records
+   in getpaseo/plugins), the categories offered by the submission form, and how listings show
+   a hook-only plugin's capabilities. Record the answers in this section.
+2. Icon: a simple PNG at the size found in task 1, stored in `assets/`. Mustafa picks it.
+3. Screenshots of the settings screen (wide, light and dark) with sample paths under `/tmp` or
+   `~/example`, in `assets/`. Mustafa picks the card thumbnail.
+4. `OVERVIEW.md`, README (install and development commands), manifest fields, and a draft of
+   the submission text (title, source, categories, image URLs). Done when: the overview has no
+   install commands, states every limit, and Mustafa approves the wording.
+
+Checkpoint: Mustafa reviews icon, screenshots, overview and submission draft.
+
+### Phase 5: publish (needs Mustafa's yes for each outward step)
+
+1. Tag `v0.1.0`, install it on a test daemon with
+   `paseo plugin add git:mustafasoylu/paseo-folder-fence --ref v0.1.0` (the Git form in the publishing guide), and run the whole
    live checklist again.
-3. Submit through the registry form (github.com/getpaseo/plugins, "submit plugin"), categories
+2. Submit through the registry form (github.com/getpaseo/plugins, "submit plugin"), categories
    `daemon-management` and `workspaces`, Git source at the tag.
 
-## Open questions for Mustafa
+## Decisions (Mustafa, 2026-12-14)
 
-1. History opens: allowed by default (read old chats of a fenced folder), refused with
-   `blockHistoryOpens`. Keep that default?
-2. Teardown commands in a fenced folder: allowed by default so archiving can clean up. Refusing
-   them keeps the worktree directory on archive. Keep that default?
-3. Publish through Git only (plan; no runtime dependencies) or also npm?
+1. History opens are allowed by default and refused with `blockHistoryOpens`.
+2. Teardown commands in a fenced folder are allowed by default so archiving can clean up.
+3. Publish through Git only; no npm package.
 
 ## Results
 
