@@ -82,11 +82,16 @@ const rulePath = z.string().refine(isAbsoluteOrHome, "must be absolute or start 
   refusal, never an allow.
 - Rule paths are resolved the same way when they are checked.
 - Compare whole path segments: `/code/a` fences `/code/a` and `/code/a/x`, not `/code/ab`.
-- Case: compare the resolved paths exactly. Phase 1 task 2 checks whether `realpath.native`
-  returns the on-disk case on macOS; if it doesn't, the matcher probes each rule root's volume for
-  case sensitivity instead of guessing from the OS. On a case-insensitive volume a differently
-  cased path must match a `fenced` rule; on a case-sensitive one it must not match an `allowOnly`
-  root by accident.
+- Case (checked in task 2): `realpath.native` returns the on-disk case and Unicode form on macOS,
+  so existing folders are compared exactly. It can't correct folders that don't exist yet, so the
+  missing part of a `fenced` rule is compared ignoring case and Unicode form (refuses more, never
+  less); `allowOnly` always compares exactly. Cost: on a case-sensitive volume a fenced folder that
+  doesn't exist yet also refuses other spellings of its name.
+- Same folder, other path (found in task 2): `realpath` keeps macOS firmlink paths such as
+  `/System/Volumes/Data/…`, so string comparison alone lets a fenced folder be reached through
+  them. Containment is therefore also checked by identity: a target is under a rule root when any
+  existing ancestor has the root's device and inode. Rule roots that don't exist yet are compared
+  by path only.
 - Order: if `allowOnly` is non-empty and the path is under none of its roots, it is fenced. Then a
   path under any `fenced` root is fenced. The first matching rule is reported.
 
@@ -271,7 +276,8 @@ Checkpoint: Codex review, then Mustafa.
 ### Phase 3: settings screen and checks in the app
 
 1. RPC `fence.check({ path })`, returning fenced or allowed and the matching rule, used by the UI.
-2. `addSettingsScreen`: list, add and remove fenced paths, `allowOnly` roots and provider rules
+2. `addSettingsScreen` (warn when a rule path can't be resolved on this host, e.g. a Windows path
+   on a macOS daemon, since it makes every check refuse): list, add and remove fenced paths, `allowOnly` roots and provider rules
    with `SettingsSection`, `SettingsCard`, `SettingsInput`, `SettingsSwitch`; a "Check a path"
    row that calls the RPC. React Native only; run the DOM audit from the paseo-plugin skill.
 3. Command Center item "Folder Fence: check this workspace".
