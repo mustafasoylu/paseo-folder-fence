@@ -54,26 +54,28 @@ export const splitProviders = (text: string) => [
 ];
 
 export const parseFencedForm = (form: { path: string; note: string }) =>
-  toParsed(fencedRule.safeParse({ path: form.path.trim(), ...optional("note", form.note) }));
+  toParsed(fencedRule.safeParse({ path: form.path, ...optional("note", form.note) }));
 
 export const parseAllowForm = (form: { path: string }) =>
-  toParsed(allowedPath.safeParse(form.path.trim()));
+  toParsed(allowedPath.safeParse(form.path));
 
 export const parseProviderForm = (form: { path: string; providers: string; note: string }) =>
   toParsed(
     providerRule.safeParse({
-      path: form.path.trim(),
+      path: form.path,
       providers: splitProviders(form.providers),
       ...optional("note", form.note),
     }),
   );
 
 export function parseCheckForm(form: { path: string; provider: string }) {
-  const path = form.path.trim();
+  const path = form.path;
+  // A folder name may end in a space, so only a blank path is empty.
+  if (!path.trim()) return { ok: false as const, errors: { path: "Enter a path" } };
   const result = fenceCheck.input.safeParse({ path, ...optional("provider", form.provider) });
   if (result.success) return toParsed(result);
   const errors = fieldErrors(result.error.issues);
-  if (errors.path) errors.path = path ? "This path is too long" : "Enter a path";
+  if (errors.path) errors.path = "This path is too long";
   return { ok: false as const, errors };
 }
 

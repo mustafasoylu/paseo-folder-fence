@@ -118,16 +118,20 @@ function Fields<Key extends Field>({
   );
 }
 
-/** Returns card rows, not one wrapper, so the card draws its dividers between them. */
-function useAddForm<Key extends Field, Value>({
-  empty,
-  parse,
-  onAdd,
-}: {
-  empty: Record<Key, string>;
-  parse(draft: Record<Key, string>): Parsed<Value>;
-  onAdd(value: Value): Promise<boolean>;
-}) {
+interface AddForm<Key extends Field> {
+  draft: Record<Key, string>;
+  errors: FieldErrors;
+  version: number;
+  onChange(key: Key, text: string): void;
+  setErrors(errors: FieldErrors): void;
+  reset(): void;
+}
+
+/**
+ * Text values and errors of one add form. The screen owns them, so a settings status change
+ * that unmounts the lists keeps what was typed.
+ */
+function useAddFormState<Key extends Field>(empty: Record<Key, string>): AddForm<Key> {
   const [draft, setDraft] = useState(empty);
   const [errors, setErrors] = useState<FieldErrors>({});
   const [version, setVersion] = useState(0);
@@ -136,14 +140,11 @@ function useAddForm<Key extends Field, Value>({
     errors,
     version,
     onChange: (key: Key, text: string) => setDraft((current) => ({ ...current, [key]: text })),
-    async submit() {
-      const parsed = parse(draft);
-      setErrors(parsed.ok ? {} : parsed.errors);
-      // A failed save keeps the draft so it can be tried again.
-      if (parsed.ok && (await onAdd(parsed.value))) {
-        setDraft(empty);
-        setVersion((current) => current + 1);
-      }
+    setErrors,
+    reset() {
+      setDraft(empty);
+      setErrors({});
+      setVersion((current) => current + 1);
     },
   };
 }
@@ -165,7 +166,7 @@ interface RuleSectionProps<Key extends Field, Value> {
   consequence: string;
   disabled: boolean;
   fields: readonly FormField<Key>[];
-  empty: Record<Key, string>;
+  form: AddForm<Key>;
   parse(draft: Record<Key, string>): Parsed<Value>;
   onAdd(value: Value): Promise<boolean>;
   onRemove(position: number): void;
@@ -173,8 +174,15 @@ interface RuleSectionProps<Key extends Field, Value> {
 }
 
 function RuleSection<Key extends Field, Value>(props: RuleSectionProps<Key, Value>) {
-  const { theme, rows, problems, disabled } = props;
-  const form = useAddForm(props);
+  const { theme, rows, problems, disabled, form } = props;
+
+  async function submit() {
+    const parsed = props.parse(form.draft);
+    form.setErrors(parsed.ok ? {} : parsed.errors);
+    // A failed save keeps the draft so it can be tried again.
+    if (parsed.ok && (await props.onAdd(parsed.value))) form.reset();
+  }
+
   return (
     <SettingsSection title={props.title}>
       {props.description ? <Note theme={theme}>{props.description}</Note> : null}
@@ -214,7 +222,7 @@ function RuleSection<Key extends Field, Value>(props: RuleSectionProps<Key, Valu
           label={`Add to ${props.title.toLowerCase()}`}
           actionLabel="Add"
           disabled={disabled}
-          onPress={() => void form.submit()}
+          onPress={() => void submit()}
         />
       </SettingsCard>
       {props.saveFailure}
@@ -225,6 +233,9 @@ function RuleSection<Key extends Field, Value>(props: RuleSectionProps<Key, Valu
 function useRuleProblems(values: FenceSettings, revision: string) {
   const resolvePaths = useRpc(fenceResolvePaths);
   const paths = rulePaths(values);
+  // The RPC takes at most 4096 characters per path; longer ones are marked here.
+  const tooLong = paths.filter((path) => path.length > 4096);
+  const checkable = paths.filter((path) => path.length <= 4096);
   const query = useQuery({
     queryKey: ["folder-fence", "resolve-paths", revision, paths],
     enabled: paths.length > 0,
@@ -233,8 +244,9 @@ function useRuleProblems(values: FenceSettings, revision: string) {
     placeholderData: keepPreviousData,
     queryFn: async () => {
       const problems = new Map<string, string>();
+      for (const path of tooLong) problems.set(path, "is too long");
       // The RPC takes at most 500 paths.
-      for (const batch of batches(paths, 500)) {
+      for (const batch of batches(checkable, 500)) {
         const { results } = await resolvePaths({ paths: batch });
         for (const result of results) {
           if (!result.ok) problems.set(result.path, result.problem ?? "can't be resolved");
@@ -251,14 +263,22 @@ function useRuleProblems(values: FenceSettings, revision: string) {
   };
 }
 
+type RuleForms = {
+  fenced: AddForm<"path" | "note">;
+  allowOnly: AddForm<"path">;
+  providerRules: AddForm<"path" | "providers" | "note">;
+};
+
 function Rules({
   settings,
   theme,
   compact,
+  forms,
 }: {
   settings: Ready;
   theme: Theme;
   compact: boolean;
+  forms: RuleForms;
 }) {
   const { values, revision, saving } = settings;
   const [savedFrom, setSavedFrom] = useState<Area>("status");
@@ -343,7 +363,7 @@ function Rules({
         consequence="makes every check refuse"
         rows={values.fenced.map((rule) => ({ path: rule.path, detail: rule.note }))}
         fields={[pathField, noteField]}
-        empty={{ path: "", note: "" }}
+        form={forms.fenced}
         parse={parseFencedForm}
         onAdd={(rule) => save("fenced", addRule(values, "fenced", rule))}
       />
@@ -356,7 +376,7 @@ function Rules({
         consequence="makes every check refuse"
         rows={values.allowOnly.map((path) => ({ path }))}
         fields={[pathField]}
-        empty={{ path: "" }}
+        form={forms.allowOnly}
         parse={parseAllowForm}
         onAdd={(path) => save("allowOnly", addRule(values, "allowOnly", path))}
       />
@@ -376,7 +396,7 @@ function Rules({
           { key: "providers", label: "Providers", placeholder: "claude, codex" },
           noteField,
         ]}
-        empty={{ path: "", providers: "", note: "" }}
+        form={forms.providerRules}
         parse={parseProviderForm}
         onAdd={(rule) => save("providerRules", addRule(values, "providerRules", rule))}
       />
@@ -517,10 +537,16 @@ function CheckPath({
 
 export function FenceSettingsScreen({ theme, layout }: PluginSurfaceProps) {
   const settings = useSettings(fenceSettings);
+  // Above the status switch, so an error or a reload doesn't drop what was typed.
+  const forms: RuleForms = {
+    fenced: useAddFormState({ path: "", note: "" }),
+    allowOnly: useAddFormState({ path: "" }),
+    providerRules: useAddFormState({ path: "", providers: "", note: "" }),
+  };
   return (
     <View>
       {settings.status === "ready" ? (
-        <Rules settings={settings} theme={theme} compact={layout.compact} />
+        <Rules settings={settings} theme={theme} compact={layout.compact} forms={forms} />
       ) : (
         <Unavailable settings={settings} theme={theme} />
       )}

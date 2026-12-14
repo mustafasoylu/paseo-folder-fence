@@ -29,10 +29,10 @@ describe("splitProviders", () => {
 });
 
 describe("parseFencedForm", () => {
-  it("accepts an absolute path and leaves out a blank note", () => {
-    expect(parseFencedForm({ path: "  /example/client  ", note: "  " })).toEqual({
+  it("keeps a trailing space in the path and leaves out a blank note", () => {
+    expect(parseFencedForm({ path: "/example/client ", note: "  " })).toEqual({
       ok: true,
-      value: { path: "/example/client" },
+      value: { path: "/example/client " },
     });
   });
 
@@ -60,8 +60,8 @@ describe("parseFencedForm", () => {
 });
 
 describe("parseAllowForm", () => {
-  it("returns the trimmed path", () => {
-    expect(parseAllowForm({ path: " ~/example " })).toEqual({ ok: true, value: "~/example" });
+  it("keeps a trailing space in the path", () => {
+    expect(parseAllowForm({ path: "~/example " })).toEqual({ ok: true, value: "~/example " });
   });
 
   it("rejects a relative path", () => {
@@ -73,10 +73,10 @@ describe("parseAllowForm", () => {
 });
 
 describe("parseProviderForm", () => {
-  it("splits the providers", () => {
-    expect(parseProviderForm({ path: "/a", providers: "claude, codex", note: "" })).toEqual({
+  it("splits the providers and keeps a trailing space in the path", () => {
+    expect(parseProviderForm({ path: "/a ", providers: "claude, codex", note: "" })).toEqual({
       ok: true,
-      value: { path: "/a", providers: ["claude", "codex"] },
+      value: { path: "/a ", providers: ["claude", "codex"] },
     });
   });
 
@@ -93,10 +93,10 @@ describe("parseProviderForm", () => {
 });
 
 describe("parseCheckForm", () => {
-  it("leaves out a blank provider", () => {
-    expect(parseCheckForm({ path: " /a ", provider: " " })).toEqual({
+  it("keeps a trailing space in the path and leaves out a blank provider", () => {
+    expect(parseCheckForm({ path: "/a ", provider: " " })).toEqual({
       ok: true,
-      value: { path: "/a" },
+      value: { path: "/a " },
     });
   });
 

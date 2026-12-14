@@ -68,6 +68,7 @@ const rulePath = z.string().refine(isAbsoluteOrHome, "must be absolute or start 
 - Parsing `{}` gives an empty, enabled fence that allows everything, so installing the plugin
   changes nothing until rules are added. A missing or deleted settings document also gets these
   defaults from Paseo, so deleting it clears the fence (a listed limit, like disabling the plugin).
+- A rule path is capped at 4096 characters, the same limit as the check RPC.
 
 ### Path matching (`server/match.ts`, unit-tested)
 

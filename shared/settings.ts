@@ -3,6 +3,7 @@ import { z } from "zod";
 
 const rulePath = z
   .string()
+  .max(4096)
   .regex(/^(\/|~(\/|$)|[A-Za-z]:[\\/])/, "A rule path must be absolute or start with ~/");
 
 const schema = z

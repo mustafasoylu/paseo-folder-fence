@@ -41,10 +41,9 @@ export function createFenceRpc(deps: FenceRpcDeps) {
       const verdict = await matchFolderForms(target, home, (form) =>
         matchFence(form, settings, { home }),
       );
-      const provider = input.provider;
-      if (verdict.fenced || provider === undefined) return { settings: "ready", verdict };
+      if (verdict.fenced) return { settings: "ready", verdict };
       const providerVerdict = await matchFolderForms(target, home, (form) =>
-        matchProvider(form, provider, settings, { home }),
+        matchProvider(form, input.provider, settings, { home }),
       );
       return { settings: "ready", verdict: providerVerdict };
     },

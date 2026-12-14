@@ -92,11 +92,25 @@ describe("fence.check", () => {
     });
   });
 
-  it("skips provider rules when no provider is given", async () => {
+  it("allows a covering provider rule when no provider is given", async () => {
     state = ready({ providerRules: [{ path: fenced, providers: ["claude"] }] });
     expect(await rpc().check({ path: fenced })).toEqual({
       settings: "ready",
       verdict: { fenced: false },
+    });
+  });
+
+  it("refuses a provider rule on a file when no provider is given", async () => {
+    const file = join(open, "file");
+    state = ready({ providerRules: [{ path: file, providers: ["claude"] }] });
+    expect(await rpc().check({ path: open })).toEqual({
+      settings: "ready",
+      verdict: {
+        fenced: true,
+        reason: "unresolvable",
+        rulePath: file,
+        message: `Folder Fence: ${open} is refused because the rule path ${file} can't be resolved`,
+      },
     });
   });
 

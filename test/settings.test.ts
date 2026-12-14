@@ -54,4 +54,9 @@ describe("fence settings", () => {
     expect(parse({ fenced: [{ path: "/a", note: "n".repeat(200) }] }).success).toBe(true);
     expect(parse({ fenced: [{ path: "/a", note: "n".repeat(201) }] }).success).toBe(false);
   });
+
+  it("caps a rule path at 4096 characters", () => {
+    expect(parse({ fenced: [{ path: `/${"a".repeat(4095)}` }] }).success).toBe(true);
+    expect(parse({ fenced: [{ path: `/${"a".repeat(4096)}` }] }).success).toBe(false);
+  });
 });

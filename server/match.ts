@@ -218,7 +218,7 @@ export async function matchFence(
 
 export async function matchProvider(
   target: string,
-  provider: string,
+  provider: string | undefined,
   settings: FenceSettings,
   options: { home?: string } = {},
 ): Promise<FenceVerdict> {
@@ -264,7 +264,9 @@ export async function matchProvider(
     );
   }
 
-  // Every covering rule applies, so the provider has to be listed in all of them.
+  // Every covering rule applies, so the provider has to be listed in all of them. Without a
+  // provider only the rule roots are checked, as the screen may ask before it knows one.
+  if (provider === undefined) return { fenced: false };
   const hit = rules.find(
     ({ root, providers }) =>
       contains(root, resolvedTarget, ancestors, true) && !providers.includes(provider),
