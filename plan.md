@@ -323,13 +323,135 @@ Tasks:
 
 1. Research the open details: icon size and style used by listed plugins (check a few records
    in getpaseo/plugins), the categories offered by the submission form, and how listings show
-   a hook-only plugin's capabilities. Record the answers in this section.
+   a hook-only plugin's capabilities. Record the answers in this section. (Done 2026-12-14, see
+   "Research results (task 4.1)".)
 2. Icon: a simple PNG at the size found in task 1, stored in `assets/`. Mustafa picks it.
 3. Screenshots of the settings screen (wide, light and dark) with sample paths under `/tmp` or
    `~/example`, in `assets/`. Mustafa picks the card thumbnail.
 4. `OVERVIEW.md`, README (install and development commands), manifest fields, and a draft of
    the submission text (title, source, categories, image URLs). Done when: the overview has no
    install commands, states every limit, and Mustafa approves the wording.
+
+#### Research results (task 4.1)
+
+Public sources only, read 2026-12-14: the publishing guide
+(<https://paseo.sh/docs/plugins/publishing.md>), the registry repo `getpaseo/plugins` on `main`
+(<https://github.com/getpaseo/plugins>), its `scripts/lib/metadata.ts`, `listing.ts`, `record.ts`,
+`media.ts`, `issue.ts`, `categories.json` and the issue form, and the rendered
+<https://paseo.sh/plugins> page. No issue or PR was opened.
+
+**1. Icon size and shape.** The docs state no pixel size, shape or transparency rule. The only
+stated rules are format and location: "`icon` | Optional package-relative PNG" and "SVG and
+extensionless attachment URLs are not accepted as registry media"
+(publishing.md). The registry reader requires a relative path ending in `.png`
+(`metadata.ts`: `invalid("icon", "a relative PNG path inside the package, such as assets/icon.png")`),
+and a record override must be a PNG URL (`record.ts`: `listing.icon must be an https PNG URL`).
+
+Measured icon files in `getpaseo/plugins` under `assets/`:
+
+| Plugin | Size | Alpha |
+|---|---|---|
+| `tomgrin10/defer` | 256×256 | yes |
+| `tomgrin10/graphite` | 256×256 | yes |
+| `tomgrin10/session-guard` | 256×256 | yes |
+| `tomgrin10/vitals` | 256×256 | yes |
+| `tomgrin10/transfer` | 256×256 | yes |
+| `vercel-labs/vercel-sandbox` | 512×512 | no |
+
+So: square PNG is the norm, 256×256 the common size, transparency common but not required.
+The site draws the icon with `object-cover` in a rounded slot (`<img … class="h-full w-full
+rounded-[inherit] object-cover"/>` on paseo.sh/plugins), which is why a non-square image would be
+cropped. 256×256 is enough for every rendered size.
+
+**2. Media and screenshots.** No pixel size, aspect ratio, count or byte limit is published, and
+the registry code sets none. `media.ts` validates each entry only as an HTTPS image
+(`png|jpe?g|webp|gif`) or video (`mp4|webm`) URL, then checks it with a HEAD request: HTTP 200 and
+an `image/*`/`video/*` content type, 16 requests in flight, 10 s timeout. Local paths are allowed
+and are resolved against the pinned artifact (`metadata.ts`: "an HTTPS image/video URL or a
+relative path inside the package").
+
+The first image is the card thumbnail: "The first image is the card thumbnail; videos supplement
+it." (publishing.md), and "Media keep their declared order; cards use the first image." (README.md).
+The card on paseo.sh/plugins is `aspect-[16/10]` with `object-cover`, so a 16:10 image is shown
+uncropped; the registry's own card example
+`assets/vercel-labs/vercel-sandbox/card.png` is 1600×1000. Listed screenshots vary widely
+(measured examples: 517×700, 1121×977, 2172×1550, 2800×1800, 3600×2338), so no ratio is enforced.
+Recommendation: 1600×1000 for the first image, any sane size after it.
+
+**3. Categories.** The form offers exactly these labels, in this order
+(`.github/ISSUE_TEMPLATE/submit-plugin.yml`): "Daemon management", "Themes", "Providers",
+"Orchestration", "Git", "Workspaces", "Sidebar", "Extras", "Utils". The form note is "What does it
+do? Tick everything that fits. The first tick is the main one." `categories.json` gives each a
+one-line description, for example "Daemon management" → "Manage hosts, daemon jobs, resources,
+approvals, and MCP servers." and "Workspaces" → "Add workspace panels and tabs for boards,
+browsers, documents, and terminals."
+
+Best fit: **Daemon management**, as the only category about daemon-level policy. There is no
+safety or guardrail category. The plan's second tick, **Workspaces**, is a weak fit: its blurb is
+about panels and tabs, not about gating workspace creation. Categories are not a blocker either
+way, because "Missing categories are completed by the reviewer" (BOTS.md) and reviewers may change
+them.
+
+**4. Capabilities.** They are reviewer-written, not author-declared, and live in a `review` block
+on the record: "write a `review` block onto `plugins/<owner>/<slug>.json` so Paseo's website and app
+display what you checked and what capabilities the plugin uses" (REVIEW.md). Each entry is
+`{id, label, summary, details?}`, for example `cap.subprocesses` / "Local commands". REVIEW.md:
+"Keep `capabilities` neutral and separate from `notes`. Purposeful capabilities … are factual
+disclosures and never lower `score`". The submitter has no capability field at all: the manifest
+reader (`metadata.ts`) reads only `id`, `build`, `description`, `name`, `icon`, `media`,
+`translations`, `links`, `funding` and `requirements`.
+
+Observed ids in a 120-record sample: `cap.subprocesses` 28, `cap.filesystem` 24, `cap.network` 20,
+`cap.agents` 13, `cap.credentials` 6, `cap.files` 5, `cap.ui` 5, `cap.settings` 4,
+`cap.notifications` 2, and a long tail. There is no `cap.hooks` and no `cap.rpc` (GitHub code search
+in the repo returns 0 for both), so hooks and RPCs are not a scorecard line. For Folder Fence the
+likely entries are `cap.filesystem` (path metadata reads), `cap.notifications` (refusal notices) and
+`cap.ui` (the settings screen); the hooks themselves belong in the overview prose.
+
+**5. The submission.** It is a GitHub issue from a form, not a PR: `.github/ISSUE_TEMPLATE/
+submit-plugin.yml` has exactly two body fields, **Source** (required input: "Paste the link or the
+source you install it from.") and **Categories** (the checkboxes above). The title carries the
+name: "Open the submission form and use your plugin's name as the issue title" and "The submission
+bot saves the issue title as `listing.name`" (README.md). The bot then "opens a review PR
+containing your submission" and intake writes `submissions/<issue>.json` — "Intake parses the
+source and carries author-supplied references and categories into `submissions/<issue>.json`"
+(BOTS.md). The reviewer writes the record and removes the submission file.
+
+For a Git source pinned to a tag, the Source field is the install expression plus the reference:
+"Include the version or Git reference if you want a specific release reviewed"
+(publishing.md). `issue.ts` accepts the reference as a `#v0.1.0` suffix on the URL, or as
+`ref: v0.1.0` / `commit: <sha>` on a following line. The record then pins it as
+`"artifact": {"kind": "git", "remote": "https://github.com/<owner>/<repo>.git", "commit": "<40
+hex>", "tag": "v0.1.0"}` (as in `bendavid/workspace-sandbox`, `tag` `v0.6.0`).
+
+`paseo-plugin.json` beyond `name`, `description`, `icon` and `media`: `id` is required and must
+match `/^[a-z][a-z0-9-]*$/`; `description` is required for a Git artifact (an npm listing uses the
+package description instead). Also read when present: `requirements` (`{paseo, app}` semver
+ranges), `translations`, `links`, `funding`, `build`. Not read from the manifest: `homepage`,
+`repository`, `license`, `categories`, `keywords`; unknown keys are ignored. Repository and
+categories come from the registry record (the reviewer writes them), `license` is read only from an
+npm package's metadata, and `homepage` only from npm, where it adds a "Website" link. So the current
+manifest needs nothing more.
+
+**6. What a hook-only plugin with a settings screen could fail on in `REVIEW.md`.**
+- Media: "Themes, workspace panels and other visual plugin interfaces need at least one image
+  showing that interface." The settings screen is a visual interface, so English screenshots are
+  required; publishing.md adds "An icon alone does not meet this requirement."
+- Data access must be described: reviewers inspect "Filesystem operations: what is read, written or
+  deleted and the user's control over it." The overview has to state the path reads and the refusal
+  notifications, or the page and scorecard disagree.
+- Overview content: "Every published listing needs an accurate overview and a one-sentence
+  description", and the validator rejects `paseo plugin add`, `npm install` and `npm i` anywhere in
+  it. No unsupported claims.
+- Lockfile: not a risk here, because "Plugins using only host libraries and development
+  dependencies need no runtime lock" (publishing.md) and this plugin has no runtime dependencies.
+- Build and execution: reviewers "Never install, build, import, require, or run plugin code". Plain,
+  readable TypeScript with no bundling or obfuscation is what they need; nothing here installs at
+  runtime.
+- Git pin: "Confirm the commit exists and a recorded tag still identifies it" — the tag must not
+  move after review.
+- Not blockers: categories (reviewer completes them), the overview (we ship `OVERVIEW.md`), and
+  identity (the record's owner must match the GitHub repository owner).
 
 Checkpoint: Mustafa reviews icon, screenshots, overview and submission draft.
 
