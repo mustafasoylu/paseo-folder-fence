@@ -1,6 +1,6 @@
 # Folder Fence: plan
 
-Status: phase 0 done (repo and plan). Next: phase 1, task 1.
+Status: phase 1 task 1 done. Next: phase 1, task 2.
 Paseo used for this plan: 0.21.1 (daemon and app). Docs read on 2026-12-14:
 [hooks](https://paseo.sh/docs/plugins/hooks.md), [reference](https://paseo.sh/docs/plugins/reference.md),
 [publishing](https://paseo.sh/docs/plugins/publishing.md). Plan reviewed by Codex on 2026-12-14
@@ -170,8 +170,38 @@ note; Paseo delivers them to the clients connected to that host (desktop, web, p
 Live checks never use the daemon that runs Mustafa's own agents: a broken hook or the
 fail-closed row (invalid settings) would block every agent and terminal on it. They run on a
 separate daemon with its own home under `$TMPDIR` and its own port, started and stopped for each
-check session (phase 1 task 1 records the exact commands here). The plugin is installed on the
-everyday daemon only after it is published, and only with an empty fence.
+check session. The plugin is installed on the everyday daemon only after it is published, and
+only with an empty fence.
+
+```bash
+FFD="$TMPDIR/ff-daemon"            # throwaway home; outside a sandbox, $TMPDIR is /var/folders/…
+mkdir -p "$FFD"
+printf '%s' '{"version":1,"pluginsEnabled":true,"daemon":{"listen":"127.0.0.1:6868"}}' > "$FFD/config.json"
+paseo daemon start --home "$FFD"
+paseo --host 127.0.0.1:6868 plugin install "$PWD"   # every plugin command goes through --host
+paseo --host 127.0.0.1:6868 plugin ls               # folder-fence must be running
+paseo daemon stop --home "$FFD"                     # at the end of the session
+```
+
+### Seeding the settings
+
+Host settings live in `<daemon home>/plugin-settings/<plugin id>/<settings id>.json` as
+`{"version":<schema version>,"values":{…}}` (Paseo source, `bootstrap.ts` and
+`plugins/settings/index.ts`; confirmed on 0.21.1 with a probe plugin). The server handle can only
+`read()` and `subscribe()`; saving needs a client. Until the settings screen exists, seed the
+fence by writing the file and reloading the plugin:
+
+```bash
+mkdir -p "$FFD/plugin-settings/folder-fence"
+printf '%s' '{"version":1,"values":{"fenced":[{"path":"/path/to/fenced-repo"}]}}' \
+  > "$FFD/plugin-settings/folder-fence/fence.json"
+chmod 600 "$FFD/plugin-settings/folder-fence/fence.json"
+paseo --host 127.0.0.1:6868 plugin reload folder-fence
+```
+
+A missing file reads as `ready` with schema defaults and revision `"missing"`. A file with an
+unknown key under a `.strict()` schema reads as `invalid` with the Zod message (checked with the
+probe), which is what the fail-closed policy relies on.
 
 ## Live checklist
 
@@ -298,4 +328,14 @@ Checkpoint: Mustafa reviews icon, screenshots, overview and submission draft.
 
 ## Results
 
-(Filled in as phases finish: commands run, outcomes, review rounds.)
+### Phase 1 task 1 (2026-12-14)
+
+- Scaffolded with `paseo plugin init` (Paseo 0.21.1) in a temp folder and copied in; plugin ID
+  `folder-fence`, `requirements.paseo` `>=0.21.1` as written. Client and server entries are
+  empty placeholders; the scaffold's greeting example was dropped.
+- vitest `^4.1.12` added (vitest 5 needs `@types/node` 22+, the scaffold pins 20). npm 10.9
+  crashes on this tree (`Cannot read properties of null (reading 'edgesOut')`), so the lockfile
+  was written with `npx npm@11 install`; `npm ci` with npm 10 installs from it. Tests live in
+  `test/`, outside the published `files`.
+- `npm run typecheck` and `npm test` pass (manifest test). Installed from the folder on the test
+  daemon: `running`. Settings location and seeding recorded above.
