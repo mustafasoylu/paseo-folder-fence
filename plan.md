@@ -1,6 +1,6 @@
 # Folder Fence: plan
 
-Status: phases 1–3 merged. Phase 4 material is ready on `feature/fence-phase-4`; it waits for Mustafa's checkpoint (card thumbnail, overview wording, submission draft). Next: phase 5, where each step needs Mustafa's yes.
+Status: phases 1–4 merged; v0.1.0 tagged and checked from Git. Next: the registry submission (phase 5 task 2), waiting for Mustafa.
 Paseo used for this plan: 0.21.1 (daemon and app). Docs read on 2026-12-14:
 [hooks](https://paseo.sh/docs/plugins/hooks.md), [reference](https://paseo.sh/docs/plugins/reference.md),
 [publishing](https://paseo.sh/docs/plugins/publishing.md). Plan reviewed by Codex on 2026-12-14
@@ -629,4 +629,29 @@ notification or when sending a message.
   - Source: `git:mustafasoylu/paseo-folder-fence#v0.1.0` (after the v0.1.0 tag in phase 5).
   - Categories: Daemon management.
   - Images come from `media` in the manifest, so the form needs no image URLs.
+
+### Phase 4 checkpoint and phase 5 task 1 (2026-12-14)
+
+- Mustafa kept `settings-light.png` as the card thumbnail and approved the overview wording.
+  Phase 4 was merged into `main` (157b562).
+- Version 0.1.0 (7dc3d76) was merged (82a8b5e) and tagged `v0.1.0` (signed).
+- On the test daemon, the folder install was replaced with
+  `paseo plugin add git:mustafasoylu/paseo-folder-fence --ref v0.1.0`; it shows `running` at commit
+  82a8b5e. Live checklist rerun from the CLI:
+  - Fenced, each refused with the rule and its note shown:
+    - row 1 by `workspace.create.before`;
+    - row 2 by `worktree.create.before` (in phase 1 the workspace hook caught it first);
+    - row 3 by `worktree.create.before`, for a destination under a fenced worktree root;
+    - row 4 by `agent.create.before`;
+    - row 5 by `agent.open.before`;
+    - row 7 by `terminal.create.before`.
+  - Unfenced: rows 1, 2, 4, 5 and 7 worked.
+  - Row 10, invalid settings: rows 1, 2, 4, 5 and 7 were refused with "settings are invalid" on
+    unfenced folders.
+  - Row 11, `enabled: false`: rows 1, 2, 4, 5 and 7 were allowed on fenced folders.
+  - Not rerun: rows 6, 8 and 9. They were app-only observations in phase 1, with nothing refused,
+    and their code hasn't changed since.
+- Submission: the issue for task 2 is drafted (title "Folder Fence"; Source
+  `git:mustafasoylu/paseo-folder-fence#v0.1.0`; category Daemon management only, since research
+  found Workspaces a weak fit). Opening it is waiting for Mustafa.
 
