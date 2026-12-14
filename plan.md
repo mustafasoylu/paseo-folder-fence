@@ -1,6 +1,6 @@
 # Folder Fence: plan
 
-Status: phase 1 merged. Phase 2 task 1 done; next: phase 2 review (Sol), then Mustafa's checkpoint.
+Status: phase 1 merged; phase 2 done and reviewed (waiting for Mustafa's merge yes). Phase 3 in progress on `feature/fence-phase-3`, stacked on phase 2.
 Paseo used for this plan: 0.21.1 (daemon and app). Docs read on 2026-12-14:
 [hooks](https://paseo.sh/docs/plugins/hooks.md), [reference](https://paseo.sh/docs/plugins/reference.md),
 [publishing](https://paseo.sh/docs/plugins/publishing.md). Plan reviewed by Codex on 2026-12-14
@@ -446,3 +446,11 @@ notification or when sending a message.
 
 - A provider switch on resume isn't reachable from the CLI. The unit tests cover it, because
   `agent.open.before` checks the provider it is given.
+
+### Phase 2 review (2026-12-14, Codex on Sol)
+
+- One finding: a provider rule that points to a regular file matched no folder and so silently
+  allowed every provider. Fixed in fdafcb2: such a rule now refuses every provider check. (A
+  `fenced` rule on a file can't hide a folder, and an `allowOnly` entry on a file already refuses
+  everything outside it.) Typecheck passes; 137/137 tests pass.
+- The re-review found nothing. One fix round used.
