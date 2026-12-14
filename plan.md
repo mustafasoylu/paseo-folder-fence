@@ -1,6 +1,6 @@
 # Folder Fence: plan
 
-Status: phases 1 merged; phases 2 and 3 done and reviewed on `feature/fence-phase-3` (stacked on phase 2), waiting for Mustafa's checkpoint and merge yes. Next: phase 4.
+Status: phases 1–3 merged. Phase 4 material is ready on `feature/fence-phase-4`; it waits for Mustafa's checkpoint (card thumbnail, overview wording, submission draft). Next: phase 5, where each step needs Mustafa's yes.
 Paseo used for this plan: 0.21.1 (daemon and app). Docs read on 2026-12-14:
 [hooks](https://paseo.sh/docs/plugins/hooks.md), [reference](https://paseo.sh/docs/plugins/reference.md),
 [publishing](https://paseo.sh/docs/plugins/publishing.md). Plan reviewed by Codex on 2026-12-14
@@ -610,3 +610,23 @@ notification or when sending a message.
   No third review.
 - Typecheck passes, 188/188 tests pass and the DOM audit is empty. Not unit-tested, because there's
   no component test harness: keeping the drafts across reloads.
+
+### Phase 4 (2026-12-14)
+
+- Task 2, icon. Mustafa rejected three picket-fence drafts. A DeepSeek agent and I then drew three
+  new concepts; Mustafa picked the shield. It's in `assets/icon.png` (256×256 with alpha), with its
+  source in `assets/icon.svg`. The app shows a lettered tile ("F") for a plugin installed from a
+  folder, even with `icon` set in the manifest, so the icon only appears on the registry listing.
+  The screenshots therefore show the "F" tile.
+- Task 3, screenshots. Four 1600×1000 shots of the test daemon's web UI, light and dark:
+  `settings-light`, `check-dark`, `settings-dark`, `check-light`. Sample paths only
+  (`~/clients/acme`, `/tmp/example/...`). They're cropped so the host name and the plugin's
+  source path don't show. `settings-light.png` comes first in `media`, so it's the card thumbnail
+  until Mustafa picks one.
+- Task 4. The overview and README are committed in 04f4a8c, and the manifest has `icon` and
+  `media`. A grep finds no install commands in `OVERVIEW.md`, and it states every limit above.
+- Submission draft. This is the registry's GitHub issue form; it has only two fields:
+  - Source: `git:mustafasoylu/paseo-folder-fence#v0.1.0` (after the v0.1.0 tag in phase 5).
+  - Categories: Daemon management.
+  - Images come from `media` in the manifest, so the form needs no image URLs.
+
