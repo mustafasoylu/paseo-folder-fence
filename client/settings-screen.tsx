@@ -448,36 +448,54 @@ function Unavailable({ settings, theme }: { settings: Settings; theme: Theme }) 
   );
 }
 
-function CheckPath({
-  theme,
-  compact,
-  revision,
-}: {
-  theme: Theme;
-  compact: boolean;
-  /** A verdict is shown only for the settings it was made under. */
-  revision: string | undefined;
-}) {
+/** The "Check a path" values and last result, kept while the settings status changes. */
+function useCheckPath() {
   const check = useRpc(fenceCheck);
   const [draft, setDraft] = useState({ path: "", provider: "" });
   const [errors, setErrors] = useState<FieldErrors>({});
   const [version, setVersion] = useState(0);
+  // A Command Center path is handed over once, when the screen first mounts.
+  const [waiting, setWaiting] = useState<string | undefined>(undefined);
   const mutation = useMutation({
     mutationFn: ({ input }: { input: { path: string; provider?: string }; revision?: string }) =>
       check(input),
   });
 
-  // A folder handed over by the Command Center is checked as soon as this section appears.
   useEffect(() => {
     const pending = takePendingCheck();
     if (!pending) return;
     setDraft({ path: pending, provider: "" });
     setVersion((current) => current + 1);
-    const parsed = parseCheckForm({ path: pending, provider: "" });
+    setWaiting(pending);
+  }, []);
+
+  return { draft, setDraft, errors, setErrors, version, waiting, setWaiting, mutation };
+}
+
+type CheckPathState = ReturnType<typeof useCheckPath>;
+
+function CheckPath({
+  state,
+  theme,
+  compact,
+  revision,
+}: {
+  state: CheckPathState;
+  theme: Theme;
+  compact: boolean;
+  /** A verdict is shown only for the settings it was made under. */
+  revision: string | undefined;
+}) {
+  const { draft, setDraft, errors, setErrors, version, waiting, setWaiting, mutation } = state;
+
+  // The pending folder is checked here, once this section is visible and has a revision.
+  useEffect(() => {
+    if (!waiting) return;
+    setWaiting(undefined);
+    const parsed = parseCheckForm({ path: waiting, provider: "" });
     setErrors(parsed.ok ? {} : parsed.errors);
     if (parsed.ok) mutation.mutate({ input: parsed.value, revision });
-    // The store hands the path out once, so this runs only on mount.
-  }, []);
+  }, [waiting, revision]);
 
   const submit = () => {
     const parsed = parseCheckForm(draft);
@@ -543,6 +561,8 @@ export function FenceSettingsScreen({ theme, layout }: PluginSurfaceProps) {
     allowOnly: useAddFormState({ path: "" }),
     providerRules: useAddFormState({ path: "", providers: "", note: "" }),
   };
+  // Also above the switch: a reload must not clear the typed path or the last verdict.
+  const checkPath = useCheckPath();
   return (
     <View>
       {settings.status === "ready" ? (
@@ -552,6 +572,7 @@ export function FenceSettingsScreen({ theme, layout }: PluginSurfaceProps) {
       )}
       {settings.status !== "loading" ? (
         <CheckPath
+          state={checkPath}
           theme={theme}
           compact={layout.compact}
           revision={"revision" in settings ? settings.revision : undefined}

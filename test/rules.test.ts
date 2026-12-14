@@ -115,6 +115,26 @@ describe("parseCheckForm", () => {
   });
 });
 
+describe("overlong rule paths", () => {
+  const tooLong = `/${"a".repeat(4096)}`;
+  const error = { path: "A path can be at most 4096 characters" };
+
+  it("reports the limit in the fenced form", () => {
+    expect(parseFencedForm({ path: tooLong, note: "" })).toEqual({ ok: false, errors: error });
+  });
+
+  it("reports the limit in the allow only form", () => {
+    expect(parseAllowForm({ path: tooLong })).toEqual({ ok: false, errors: error });
+  });
+
+  it("reports the limit in the provider form", () => {
+    expect(parseProviderForm({ path: tooLong, providers: "claude", note: "" })).toEqual({
+      ok: false,
+      errors: error,
+    });
+  });
+});
+
 describe("adding and removing rules", () => {
   const before = settings({ fenced: [{ path: "/a" }, { path: "/b" }], allowOnly: ["/c"] });
   const snapshot = structuredClone(before);

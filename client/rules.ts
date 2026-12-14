@@ -21,14 +21,17 @@ const messages: Record<Field, string> = {
   provider: "A provider ID can have at most 200 characters",
 };
 
-type Issues = readonly { path: readonly PropertyKey[] }[];
+type Issues = readonly { path: readonly PropertyKey[]; code?: string }[];
 
 /** One message per wrong field. An issue without a field name belongs to the path. */
 function fieldErrors(issues: Issues): FieldErrors {
   const errors: FieldErrors = {};
   for (const issue of issues) {
     const field = (issue.path[0] ?? "path") as Field;
-    errors[field] = messages[field];
+    errors[field] =
+      field === "path" && issue.code === "too_big"
+        ? "A path can be at most 4096 characters"
+        : messages[field];
   }
   return errors;
 }
