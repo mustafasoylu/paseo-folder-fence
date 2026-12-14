@@ -6,7 +6,8 @@ open an agent, start a terminal or run a worktree setup command there. The refus
 rule. Provider rules can also limit which agent providers may run under a folder.
 
 [OVERVIEW.md](OVERVIEW.md) describes what it does, its settings and its limits; it is the text
-shown on the plugin's page in Paseo. [plan.md](plan.md) holds the design and the test record.
+shown on the plugin's page in Paseo. [TESTING.md](TESTING.md) covers unit tests and live checks,
+and [CHANGELOG.md](CHANGELOG.md) lists the changes in each release.
 
 It is not a sandbox: an agent started in an allowed folder can still reach a fenced folder
 through its own tools. Pair it with a sandbox plugin when you need that.
@@ -16,7 +17,7 @@ through its own tools. Pair it with a sandbox plugin when you need that.
 Requires Paseo 0.21.1 or later.
 
 ```bash
-paseo plugin add git:mustafasoylu/paseo-folder-fence --ref v0.1.0
+paseo plugin add git:mustafasoylu/paseo-folder-fence --ref v0.1.1
 paseo plugin require folder-fence   # optional: the daemon won't run without the fence
 ```
 
@@ -28,7 +29,7 @@ Then open Settings → Plugins → Folder Fence to add rules.
 npm ci
 npm run typecheck
 npm test                      # the case-sensitive volume tests need hdiutil (macOS)
-paseo plugin install "$PWD"   # on a test daemon, not your everyday one (see plan.md)
+paseo plugin install "$PWD"   # on a test daemon, not your everyday one (see TESTING.md)
 paseo plugin reload folder-fence
 ```
 
