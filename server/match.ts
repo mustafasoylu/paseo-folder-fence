@@ -30,10 +30,11 @@ const statLink = promisify(lstat);
 const statFolder = promisify(stat);
 const separators = sep === "\\" ? /[\\/]+/ : /\/+/;
 
-const isMissing = (error: unknown) => {
-  const { code } = error as NodeJS.ErrnoException;
-  return code === "ENOENT" || code === "ENOTDIR";
-};
+// ENOTDIR is not "missing": a path through a regular file must refuse.
+const isMissing = (error: unknown) => (error as NodeJS.ErrnoException).code === "ENOENT";
+
+export const expandHome = (path: string, home: string) =>
+  path === "~" || path.startsWith("~/") ? home + path.slice(1) : path;
 
 const split = (path: string) => path.split(separators).filter(Boolean);
 
@@ -50,7 +51,7 @@ function resolved(path: string, tail: string[] = []): Resolved {
 /** Throws when the path can't be resolved; a path that merely doesn't exist can. */
 async function resolvePath(input: string, home: string): Promise<Resolved> {
   // No join() or normalize() before realpath: `..` has to apply after symlinks are followed.
-  const path = input.startsWith("~/") ? `${home}/${input.slice(2)}` : input;
+  const path = expandHome(input, home);
   if (!isAbsolute(path)) throw new Error("not absolute");
   try {
     return resolved(await nativeRealpath(path));
@@ -106,7 +107,8 @@ async function resolveRoot(input: string, home: string): Promise<Root> {
   return { ...root, id: await identify(root.path) };
 }
 
-const fold = (segment: string) => segment.normalize("NFC").toLowerCase();
+// Upper then lower case, so that letters with several lowercase forms (σ, ς) match.
+const fold = (segment: string) => segment.normalize("NFC").toUpperCase().toLowerCase();
 
 /**
  * Whole-segment containment. `foldMissing` ignores casing for the part of the root that isn't on

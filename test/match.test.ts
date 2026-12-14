@@ -87,6 +87,14 @@ describe("matchFence", () => {
     expect(await matchFence("~/open", fence("~/fenced"), options)).toEqual(allowed);
   });
 
+  it("expands a bare ~ to the home folder", async () => {
+    const options = { home: at("fenced") };
+    expect(await matchFence("~", settings(), options)).toEqual(allowed);
+    expect(await matchFence("~", fence(at("fenced")), options)).toMatchObject({ reason: "fenced" });
+    expect(await matchFence(at("fenced/child"), fence("~"), options)).toMatchObject(fencedBy("~"));
+    expect(await matchFence(at("open"), fence("~"), options)).toEqual(allowed);
+  });
+
   it("follows a symlinked rule root and a symlinked target", async () => {
     expect(await matchFence(at("fenced"), fence(at("to-fenced")))).toMatchObject({ fenced: true });
     expect(await matchFence(at("to-fenced"), fence(at("fenced")))).toMatchObject({ fenced: true });
@@ -105,7 +113,27 @@ describe("matchFence", () => {
   it("checks a destination that doesn't exist yet", async () => {
     expect(await matchFence(at("fenced/x/y"), fence(at("fenced")))).toMatchObject({ fenced: true });
     expect(await matchFence(at("open/x/y"), fence(at("fenced")))).toEqual(allowed);
-    expect(await matchFence(at("open/file/y"), fence(at("fenced")))).toEqual(allowed);
+  });
+
+  // macOS resolves `file/` to the file itself, so nothing goes through it.
+  it("treats a file with a trailing slash as the file", async () => {
+    expect(await matchFence(at("open/file/"), fence(at("open/file")))).toMatchObject({
+      reason: "fenced",
+    });
+  });
+
+  it.each(["open/file/y", "open/file/y/z"])(
+    "refuses a target that goes through a regular file: %s",
+    async (path) => {
+      expect(await matchFence(at(path), settings())).toMatchObject(unresolvable);
+    },
+  );
+
+  it("refuses everything when a rule goes through a regular file", async () => {
+    const rule = at("open/file/y");
+    for (const rules of [fence(rule), settings({ allowOnly: [root, rule] })]) {
+      expect(await matchFence(at("a"), rules)).toMatchObject({ ...unresolvable, rulePath: rule });
+    }
   });
 
   it("fences under a rule root that doesn't exist yet", async () => {
@@ -218,6 +246,12 @@ describe("matchFence", () => {
     expect((await matchFence(at("FENCED/Child"), fence(at("fenced")))).fenced).toBe(same);
     expect((await matchFence(at("fenced/child"), fence(at("Fenced")))).fenced).toBe(same);
     expect((await matchFence(at("OPEN"), settings({ allowOnly: [at("open")] }))).fenced).toBe(!same);
+  });
+
+  it("folds every form of a letter in a rule root that doesn't exist yet", async () => {
+    expect(await matchFence(at("\u03c2/topic"), fence(at("\u03a3")))).toMatchObject({
+      reason: "fenced",
+    });
   });
 
   it("doesn't let casing or normalisation slip past a rule root that doesn't exist yet", async () => {

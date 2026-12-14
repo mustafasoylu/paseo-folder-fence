@@ -22,11 +22,11 @@ describe("fence settings", () => {
     expect(parse({ fenced: [{ path: "/a", notes: "typo" }] }).success).toBe(false);
   });
 
-  it.each(["/a", "~/a", "C:\\a", "C:/a"])("accepts the rule path %s", (path) => {
+  it.each(["/a", "~", "~/a", "C:\\a", "C:/a"])("accepts the rule path %s", (path) => {
     expect(parse({ fenced: [{ path }], allowOnly: [path] }).success).toBe(true);
   });
 
-  it.each(["", "a", "./a", "../a", "~", "~other/a", "C:a"])("rejects the rule path %j", (path) => {
+  it.each(["", "a", "./a", "../a", "~other/a", "C:a"])("rejects the rule path %j", (path) => {
     for (const value of [{ fenced: [{ path }] }, { allowOnly: [path] }]) {
       const result = parse(value);
       expect(result.success).toBe(false);

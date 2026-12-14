@@ -1,5 +1,5 @@
 import { createHash } from "node:crypto";
-import { mkdir, mkdtemp, realpath, rm } from "node:fs/promises";
+import { mkdir, mkdtemp, realpath, rm, symlink } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import type {
@@ -118,6 +118,8 @@ beforeAll(async () => {
   fenced = join(root, "fenced");
   await mkdir(open);
   await mkdir(fenced);
+  await mkdir(join(open, "child"));
+  await symlink(join(open, "child"), join(fenced, "link"));
 });
 
 afterAll(async () => {
@@ -181,8 +183,34 @@ describe("workspace sources", () => {
   });
 
   it("leaves a worktree source with only a projectId to worktree.create.before", async () => {
-    state = invalid;
     await expect(create({ kind: "worktree", projectId: "p" })).resolves.toBeUndefined();
+  });
+
+  it("still refuses a projectId-only worktree when the settings are unusable", async () => {
+    state = invalid;
+    await expect(create({ kind: "worktree", projectId: "p" })).rejects.toThrow(invalidMessage);
+    const broken = createFenceHooks({
+      ...deps(),
+      readSettings: () => Promise.reject(new Error("no file")),
+    });
+    await expect(
+      broken["workspace.create.before"]({
+        request: { source: { kind: "worktree", projectId: "p" } },
+      }),
+    ).rejects.toThrow(invalidMessage);
+  });
+
+  // Paseo stores the lexical form of this path, which is inside the fenced folder.
+  it("refuses a path whose lexical form is fenced", async () => {
+    await expect(create({ kind: "directory", path: `${fenced}/link/..` })).rejects.toThrow(
+      fencedMessage(),
+    );
+    expect(logs).toEqual([`folder-fence: refused ${fenced}/link/.. (fenced)`]);
+  });
+
+  it("allows a bare ~ with no rules", async () => {
+    state = ready();
+    await expect(create({ kind: "directory", path: "~" })).resolves.toBeUndefined();
   });
 
   it("checks every folder field of an unknown source kind", async () => {
